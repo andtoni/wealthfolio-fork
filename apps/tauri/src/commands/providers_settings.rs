@@ -139,6 +139,25 @@ pub async fn admit_provider_account(
     ))
 }
 
+/// Re-issued account discovery is web-only; desktop exposes none.
+#[tauri::command]
+pub async fn list_reissued_plaid_accounts() -> Result<Vec<serde_json::Value>, String> {
+    Ok(Vec::new())
+}
+
+/// Moving a re-issued account requires the authenticated web runtime.
+#[tauri::command]
+pub async fn move_reissued_plaid_account(
+    _account_id: String,
+    _connection_id: String,
+    _provider_account_id: String,
+) -> Result<(), String> {
+    Err(
+        "Moving a Plaid account is not available in this runtime. Use the authenticated Wealthfolio web application."
+            .to_string(),
+    )
+}
+
 /// Tauri has no server-authenticated subject to bind to Finance Sync, so Plaid
 /// completion must fail closed without inspecting, logging, or persisting the token.
 #[tauri::command]

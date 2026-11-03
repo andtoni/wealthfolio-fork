@@ -329,6 +329,9 @@ fn receipt(deployment_id: &str, r: ReceiptRow) -> DisclosureReceipt {
 }
 
 const RECEIPT_BINDING_VERSION: i64 = 3;
+const CURRENT_STATE_RECEIPTS_KEPT_PER_ACCOUNT: i64 = 100;
+// Bounds the work one delivery adds to the single writer while a backlog drains.
+const CURRENT_STATE_RECEIPTS_TRIMMED_PER_DELIVERY: i64 = 2000;
 
 // The binding is deliberately explicit so every receipt identity field is visible at call sites.
 // V2 encodes successor presence separately so None cannot collide with a literal sentinel value.
@@ -2537,6 +2540,22 @@ impl BridgePolicyStore {
                     .bind::<Text,_>(&binding)
                     .bind::<Text,_>(&payload_digest)
                     .execute(c)?;
+
+                // Every balance refresh has its own idempotency key, so these receipts
+                // only grow. A replay whose receipt is gone is still discarded as
+                // superseded by the snapshot's observation order, so keep the newest
+                // few per account for exact-duplicate detection and drop the rest,
+                // oldest first and a bounded number per delivery.
+                if op.kind == DisclosureKind::CurrentStateUpsert {
+                    sql_query("DELETE FROM disclosure_receipts WHERE rowid IN (SELECT rowid FROM disclosure_receipts WHERE deployment_id=? AND account_id=? AND operation='current_state_upsert' AND rowid < (SELECT rowid FROM disclosure_receipts WHERE deployment_id=? AND account_id=? AND operation='current_state_upsert' ORDER BY rowid DESC LIMIT 1 OFFSET ?) ORDER BY rowid LIMIT ?)")
+                        .bind::<Text,_>(&d)
+                        .bind::<Text,_>(&account.account_id)
+                        .bind::<Text,_>(&d)
+                        .bind::<Text,_>(&account.account_id)
+                        .bind::<BigInt,_>(CURRENT_STATE_RECEIPTS_KEPT_PER_ACCOUNT - 1)
+                        .bind::<BigInt,_>(CURRENT_STATE_RECEIPTS_TRIMMED_PER_DELIVERY)
+                        .execute(c)?;
+                }
 
                 Ok(Ok(DisclosureReceipt {
                     deployment_id: d,

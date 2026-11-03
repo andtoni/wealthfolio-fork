@@ -12,6 +12,7 @@ vi.mock("@/adapters", () => ({
   getAccounts: vi.fn().mockResolvedValue([]),
   listDiscoveredProviderAccounts: vi.fn().mockResolvedValue([]),
   listProviderConnections: vi.fn().mockResolvedValue([]),
+  listReissuedPlaidAccounts: vi.fn().mockResolvedValue([]),
   startPlaidUpdate: vi.fn(),
   startProviderConnection: vi.fn().mockRejectedValue(new Error("Not implemented")),
 }));

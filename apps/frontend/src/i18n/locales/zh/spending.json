@@ -945,13 +945,15 @@
   "suggestions": {
     "chip": "建议",
     "title_other": "{{count}} 条建议",
-    "subtitle": "根据你之前的选择",
-    "acceptSure_other": "接受 {{count}} 条确定的",
+    "subtitle": "根据你之前的选择，并对新名称进行猜测",
+    "acceptAll_other": "全部接受 {{count}} 条",
     "sure": "确定",
     "likely": "很可能",
     "guess": "猜测",
-    "more_other": "下方还有 {{count}} 条",
+    "showAll": "显示全部 {{count}} 条",
+    "showFewer": "收起",
     "none": "暂无建议",
+    "guessing": "正在猜测其余交易…",
     "askAssistant": "询问助手"
   }
 }

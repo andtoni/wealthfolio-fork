@@ -30,6 +30,10 @@ vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: vi.fn(),
 }));
 
+vi.mock("@/hooks/use-account-bank-name", () => ({
+  useAccountBankName: () => () => undefined,
+}));
+
 vi.mock("@/hooks/use-latest-valuations", () => ({
   useLatestValuations: vi.fn(),
 }));

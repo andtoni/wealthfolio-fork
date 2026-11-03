@@ -1,4 +1,5 @@
 import { useHapticFeedback } from "@/hooks";
+import { PAGE_WASH_OPACITY } from "@/lib/page-wash";
 import { ChartConfig, ChartContainer } from "@wealthfolio/ui/components/ui/chart";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useIsMobileViewport } from "@/hooks/use-platform";
@@ -216,13 +217,13 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
               <>
                 <stop offset="5%" stopColor={NEGATIVE_COLOR} stopOpacity={0.2} />
                 <stop offset="70%" stopColor={NEGATIVE_COLOR} stopOpacity={0.12} />
-                <stop offset="100%" stopColor={NEGATIVE_COLOR} stopOpacity={0} />
+                <stop offset="100%" stopColor={NEGATIVE_COLOR} stopOpacity={PAGE_WASH_OPACITY} />
               </>
             ) : allPositive ? (
               <>
                 <stop offset="5%" stopColor={CHART_COLOR} stopOpacity={0.2} />
                 <stop offset="70%" stopColor={CHART_COLOR} stopOpacity={0.12} />
-                <stop offset="100%" stopColor={CHART_COLOR} stopOpacity={0} />
+                <stop offset="100%" stopColor={CHART_COLOR} stopOpacity={PAGE_WASH_OPACITY} />
               </>
             ) : (
               <>

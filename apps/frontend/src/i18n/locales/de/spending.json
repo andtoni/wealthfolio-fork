@@ -946,15 +946,16 @@
     "chip": "Vorschläge",
     "title_one": "{{count}} Vorschlag",
     "title_other": "{{count}} Vorschläge",
-    "subtitle": "Nach deiner früheren Auswahl",
-    "acceptSure_one": "{{count}} sicheren annehmen",
-    "acceptSure_other": "{{count}} sichere annehmen",
+    "subtitle": "Nach deiner früheren Auswahl, dazu Vermutungen für neue Namen",
+    "acceptAll_one": "{{count}} annehmen",
+    "acceptAll_other": "Alle {{count}} annehmen",
     "sure": "Sicher",
     "likely": "Wahrscheinlich",
     "guess": "Vermutung",
-    "more_one": "{{count}} weiterer weiter unten",
-    "more_other": "{{count}} weitere weiter unten",
+    "showAll": "Alle {{count}} anzeigen",
+    "showFewer": "Weniger anzeigen",
     "none": "Noch keine Vorschläge",
+    "guessing": "Der Rest wird vermutet…",
     "askAssistant": "Assistenten fragen"
   }
 }

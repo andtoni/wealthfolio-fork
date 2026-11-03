@@ -519,6 +519,7 @@ pub fn run() {
             commands::spending::delete_categorization_rule,
             commands::spending::rerun_categorization_rules,
             commands::spending::list_category_suggestions,
+            commands::spending::list_category_guesses,
             commands::spending::list_rule_presets,
             commands::spending::import_rule_preset,
             commands::spending::remove_rule_preset,
@@ -680,6 +681,8 @@ pub fn run() {
             commands::providers_settings::start_plaid_update,
             commands::providers_settings::list_discovered_provider_accounts,
             commands::providers_settings::admit_provider_account,
+            commands::providers_settings::list_reissued_plaid_accounts,
+            commands::providers_settings::move_reissued_plaid_account,
             commands::providers_settings::complete_plaid_connection,
             commands::providers_settings::complete_plaid_update,
             // AI provider commands

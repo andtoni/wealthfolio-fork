@@ -9,6 +9,8 @@ vi.mock("@/adapters", () => ({
   getAccounts: vi.fn().mockResolvedValue([]),
   listDiscoveredProviderAccounts: vi.fn().mockResolvedValue([]),
   listProviderConnections: vi.fn(),
+  listReissuedPlaidAccounts: vi.fn().mockResolvedValue([]),
+  moveReissuedPlaidAccount: vi.fn(),
   startPlaidUpdate: vi.fn(),
   startProviderConnection: vi.fn(),
 }));
@@ -18,6 +20,8 @@ import {
   completePlaidUpdate,
   getAccounts,
   listProviderConnections,
+  listReissuedPlaidAccounts,
+  moveReissuedPlaidAccount,
   startPlaidUpdate,
   startProviderConnection,
 } from "@/adapters";
@@ -89,20 +93,32 @@ describe("provider connection browser safeguards", () => {
         status: "configured",
         message: "Provider is configured.",
         connections: [
-          { connectionId: "item-1", label: "Checking •••• 1234", needsReauth: false },
+          {
+            connectionId: "item-1",
+            label: "Checking •••• 1234",
+            providerAccountIds: [],
+            needsReauth: false,
+          },
           {
             connectionId: "item-2",
             label: "Venture Card •••• 5678",
+            providerAccountIds: [],
             needsReauth: true,
             reason: "ACCOUNT_NOT_RETURNED",
           },
           {
             connectionId: "item-3",
             label: "Savings •••• 9012",
+            providerAccountIds: [],
             needsReauth: true,
             reason: "SOME_FUTURE_CODE",
           },
-          { connectionId: "item-4", label: "Brokerage •••• 3456", needsReauth: true },
+          {
+            connectionId: "item-4",
+            label: "Brokerage •••• 3456",
+            providerAccountIds: [],
+            needsReauth: true,
+          },
         ],
       },
     ]);
@@ -176,7 +192,14 @@ describe("provider connection browser safeguards", () => {
         provider: "plaid",
         status: "configured",
         message: "Provider is configured.",
-        connections: [{ connectionId: "item-1", label: "Checking •••• 1234", needsReauth: false }],
+        connections: [
+          {
+            connectionId: "item-1",
+            label: "Checking •••• 1234",
+            providerAccountIds: [],
+            needsReauth: false,
+          },
+        ],
       },
     ]);
     vi.mocked(getAccounts).mockResolvedValue([
@@ -202,7 +225,57 @@ describe("provider connection browser safeguards", () => {
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
   });
 
+  it("offers to move a re-issued account and sends exactly that entry", async () => {
+    const entry = { accountId: "plaid-account", connectionId: "item-2", providerAccountId: "p-9" };
+    vi.mocked(listProviderConnections).mockResolvedValue([
+      { provider: "plaid", status: "configured", message: "Provider is configured." },
+    ]);
+    vi.mocked(getAccounts).mockResolvedValue([
+      {
+        id: "plaid-account",
+        name: "Connected checking",
+        provider: "plaid",
+        isArchived: false,
+        accountType: "CASH",
+        currency: "USD",
+      } as never,
+    ]);
+    vi.mocked(listReissuedPlaidAccounts).mockResolvedValue([entry]);
+    vi.mocked(moveReissuedPlaidAccount).mockResolvedValue({ accountId: "plaid-account" });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProviderConnectionsSection />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(/Connected checking: the bank re-issued this account/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move connection" }));
+
+    await waitFor(() => expect(moveReissuedPlaidAccount).toHaveBeenCalledWith(entry));
+    await waitFor(() => expect(listReissuedPlaidAccounts).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows no move control when nothing was re-issued", async () => {
+    vi.mocked(listProviderConnections).mockResolvedValue([
+      { provider: "plaid", status: "configured", message: "Provider is configured." },
+    ]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProviderConnectionsSection />
+      </QueryClientProvider>,
+    );
+
+    await screen.findAllByRole("button", { name: "Connect" });
+    await waitFor(() => expect(listReissuedPlaidAccounts).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Move connection" })).toBeNull();
+  });
+
   afterEach(() => {
+    vi.mocked(listReissuedPlaidAccounts).mockResolvedValue([]);
     document.querySelectorAll("script[src*='cdn.plaid.com']").forEach((script) => script.remove());
     delete window.Plaid;
     vi.clearAllMocks();

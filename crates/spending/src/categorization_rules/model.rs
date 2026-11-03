@@ -1,17 +1,40 @@
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
+use crate::cash_activities::CashActivity;
+
 /// A category offered for an uncategorized activity from its merchant's history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CategorySuggestion {
     pub activity_id: String,
+    /// The transaction itself, so it can be shown wherever it sits in the list.
+    pub activity: CashActivity,
     pub taxonomy_id: String,
     pub category_id: String,
-    /// How many of the merchant's hand-given labels chose this category.
+    /// How many of the merchant's hand-given labels chose this category. Zero
+    /// for a guess made without any label for this merchant.
     pub agreeing: usize,
     /// How many hand-given labels the merchant has in this taxonomy.
     pub total: usize,
+}
+
+/// A name you gave a category by hand.
+#[derive(Debug, Clone)]
+pub struct LabelledName {
+    pub name: String,
+    pub taxonomy_id: String,
+    pub category_id: String,
+}
+
+/// What a category guess is made from.
+#[derive(Debug, Clone)]
+pub struct GuessInputs {
+    /// Uncategorized activities with no suggestion from their merchant's
+    /// history, each with the taxonomy its category comes from.
+    pub unsuggested: Vec<(CashActivity, &'static str)>,
+    /// Hand-labelled names, newest first, one per name and taxonomy.
+    pub examples: Vec<LabelledName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

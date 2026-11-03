@@ -14,7 +14,7 @@ use crate::env::AiEnvironment;
 use crate::error::AiError;
 use crate::provider_model::{
     AiProviderSettings, CapabilityInfo, ConnectionField, ModelCapabilities, ProviderDefaultConfig,
-    ProviderTuning, AI_PROVIDER_SETTINGS_KEY,
+    ProviderTuning, ProviderUserSettings, AI_PROVIDER_SETTINGS_KEY,
 };
 use crate::types::normalize_tools_allowlist;
 
@@ -409,6 +409,45 @@ impl<E: AiEnvironment> ProviderService<E> {
             }
             None => catalog_tuning,
         }
+    }
+
+    /// The provider and model to use for work done outside a chat: the
+    /// default provider if it is usable, else the enabled one with the best
+    /// priority, with the model chosen for it in settings.
+    pub fn background_model(&self) -> Option<(String, String)> {
+        let stored: AiProviderSettings = self
+            .env
+            .settings_service()
+            .get_setting_value(AI_PROVIDER_SETTINGS_KEY)
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let mut usable: Vec<(&String, &ProviderUserSettings)> = stored
+            .providers
+            .iter()
+            .filter(|(id, user)| {
+                user.enabled
+                    && PROVIDER_CATALOG
+                        .providers
+                        .get(*id)
+                        .is_some_and(|entry| entry.provider_type == "local" || self.has_api_key(id))
+            })
+            .collect();
+        usable.sort_by_key(|(id, user)| {
+            (
+                stored.default_provider.as_ref() != Some(*id),
+                user.priority,
+                (*id).clone(),
+            )
+        });
+        let (id, user) = usable.first()?;
+        let model = user
+            .selected_model
+            .clone()
+            .or_else(|| Some(PROVIDER_CATALOG.providers.get(*id)?.default_model.clone()))?;
+        Some(((*id).clone(), model))
     }
 
     /// Get provider URL (for local providers like Ollama).

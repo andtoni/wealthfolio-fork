@@ -6,7 +6,7 @@ use crate::services::ConnectService;
 use log::{error, warn};
 use std::sync::{Arc, RwLock};
 use tokio::sync::mpsc;
-use wealthfolio_ai::{AiProviderService, ChatConfig, ChatService};
+use wealthfolio_ai::{AiProviderService, CategoryGuesser, ChatConfig, ChatService};
 use wealthfolio_connect::{
     BrokerSyncService, CoreImportRunRepositoryAdapter, ImportRunRepositoryTrait,
 };
@@ -613,6 +613,10 @@ pub async fn initialize_context(
     ));
     let agent_environment: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
         ai_environment.clone();
+    let category_guesser = Arc::new(CategoryGuesser::new(
+        ai_environment.clone(),
+        categorization_rules_service.clone(),
+    ));
     let ai_chat_service = Arc::new(ChatService::new(ai_environment, ChatConfig::default()));
 
     // MCP audit log repository (agent access audit trail)
@@ -677,6 +681,7 @@ pub async fn initialize_context(
             connect_service,
             ai_provider_service,
             ai_chat_service,
+            category_guesser,
             agent_environment,
             mcp_audit_repository,
             pat_repository,

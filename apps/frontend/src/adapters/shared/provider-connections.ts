@@ -18,6 +18,10 @@ export interface ProviderConnectionSummary {
   connectionId: string;
   /** Account names and masks only. */
   label: string;
+  /** The bank's display name; absent until Plaid has reported it. */
+  institutionName?: string;
+  /** Provider ids of this connection's connected accounts. */
+  providerAccountIds: string[];
   needsReauth: boolean;
   /** Fixed code for why the connection needs attention; never provider text. */
   reason?: string;
@@ -83,6 +87,22 @@ export async function listDiscoveredProviderAccounts(
   provider: ProviderKind,
 ): Promise<DiscoveredProviderAccount[]> {
   return invoke<DiscoveredProviderAccount[]>("list_discovered_provider_accounts", { provider });
+}
+
+export interface ReissuedPlaidAccount {
+  accountId: string;
+  connectionId: string;
+  providerAccountId: string;
+}
+
+export async function listReissuedPlaidAccounts(): Promise<ReissuedPlaidAccount[]> {
+  return invoke<ReissuedPlaidAccount[]>("list_reissued_plaid_accounts");
+}
+
+export async function moveReissuedPlaidAccount(
+  account: ReissuedPlaidAccount,
+): Promise<{ accountId: string }> {
+  return invoke<{ accountId: string }>("move_reissued_plaid_account", { ...account });
 }
 
 export async function admitProviderAccount(

@@ -40,6 +40,8 @@ interface HistoryChartProps {
   netContributionMaxDomainSpanRatio?: number;
   /** Keeps narrow ranges from zooming too aggressively. Ratio is relative to the visible center. */
   minDomainSpanRatio?: number;
+  /** Opacity the fill ends at, for a chart that sits on a page wash. */
+  fillFloor?: number;
 }
 
 interface TooltipEntry {
@@ -136,6 +138,7 @@ export function HistoryChart({
   onMarkerClick,
   scaleMode,
   netContributionMaxDomainSpanRatio,
+  fillFloor = 0,
   minDomainSpanRatio,
 }: HistoryChartProps) {
   const { t } = useTranslation();
@@ -311,22 +314,22 @@ export function HistoryChart({
           <linearGradient id={fillGradientId} x1="0" y1="0" x2="0" y2="1">
             {allNegative ? (
               <>
-                <stop offset="5%" stopColor="var(--destructive)" stopOpacity={0.2} />
-                <stop offset="70%" stopColor="var(--destructive)" stopOpacity={0.12} />
-                <stop offset="100%" stopColor="var(--destructive)" stopOpacity={0} />
+                <stop offset="5%" stopColor="var(--loss-wash)" stopOpacity={0.2} />
+                <stop offset="70%" stopColor="var(--loss-wash)" stopOpacity={0.12} />
+                <stop offset="100%" stopColor="var(--loss-wash)" stopOpacity={fillFloor} />
               </>
             ) : allPositive ? (
               <>
-                <stop offset="5%" stopColor="var(--success)" stopOpacity={0.2} />
-                <stop offset="70%" stopColor="var(--success)" stopOpacity={0.12} />
-                <stop offset="100%" stopColor="var(--success)" stopOpacity={0} />
+                <stop offset="5%" stopColor="var(--gain-wash)" stopOpacity={0.2} />
+                <stop offset="70%" stopColor="var(--gain-wash)" stopOpacity={0.12} />
+                <stop offset="100%" stopColor="var(--gain-wash)" stopOpacity={fillFloor} />
               </>
             ) : (
               <>
-                <stop offset="0%" stopColor="var(--success)" stopOpacity={0.2} />
-                <stop offset={zeroPercent} stopColor="var(--success)" stopOpacity={0.05} />
-                <stop offset={zeroPercent} stopColor="var(--destructive)" stopOpacity={0.05} />
-                <stop offset="100%" stopColor="var(--destructive)" stopOpacity={0.2} />
+                <stop offset="0%" stopColor="var(--gain-wash)" stopOpacity={0.2} />
+                <stop offset={zeroPercent} stopColor="var(--gain-wash)" stopOpacity={0.05} />
+                <stop offset={zeroPercent} stopColor="var(--loss-wash)" stopOpacity={0.05} />
+                <stop offset="100%" stopColor="var(--loss-wash)" stopOpacity={0.2} />
               </>
             )}
           </linearGradient>
@@ -369,6 +372,9 @@ export function HistoryChart({
           connectNulls={true}
           type="monotone"
           dataKey="totalValue"
+          // The axis can reach below zero to fit net contributions. Without this the fill
+          // of an all-positive graph stops at zero and leaves the strip below it empty.
+          baseValue={allPositive ? "dataMin" : allNegative ? "dataMax" : undefined}
           stroke={`url(#${strokeGradientId})`}
           activeDot={(props: RechartsActiveDotProps & { payload?: HistoryChartData }) =>
             showMarkers && props.payload?.date && markerDateSet.has(props.payload.date) ? null : (

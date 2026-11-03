@@ -83,8 +83,8 @@ async fn start_control_server(root: &TempDir) -> tokio::task::JoinHandle<()> {
                 {"provider":"investec","status":"configured","message":"Provider is configured."},
                 {"provider":"mercury","status":"configured","message":"Provider is configured."},
                 {"provider":"plaid","status":"configured","message":"Provider is configured.","connections":[
-                    {"connectionId":"item-1","label":"Checking •••• 1234","needsReauth":false},
-                    {"connectionId":"item-2","label":"Venture Card •••• 5678","needsReauth":true,"reason":"NO_ACCOUNTS"}
+                    {"connectionId":"item-1","label":"Checking •••• 1234","institutionName":"Example Bank","providerAccountIds":["account-1"],"needsReauth":false},
+                    {"connectionId":"item-2","label":"Venture Card •••• 5678","providerAccountIds":[],"needsReauth":true,"reason":"NO_ACCOUNTS"}
                 ]},
                 {"provider":"snaptrade","status":"configured","message":"Provider is configured."}
             ])),
@@ -335,6 +335,111 @@ async fn start_snaptrade_control_server(
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() })
 }
 
+/// A control that holds one Plaid account admitted as `account-old` on
+/// `connection-dead`, re-issued as `account-new` on `connection-live`.
+async fn start_reissue_control_server(
+    root: &TempDir,
+    moves: Arc<Mutex<Vec<Value>>>,
+) -> tokio::task::JoinHandle<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let token_path = root.path().join("reissue-control-token");
+    std::fs::write(&token_path, CONTROL_TOKEN).unwrap();
+    std::env::set_var("FINANCE_SYNC_CONTROL_URL", format!("http://{address}"));
+    std::env::set_var("FINANCE_SYNC_CONTROL_TOKEN_FILE", token_path);
+    let admitted = Arc::new(Mutex::new(None::<String>));
+    let accounts = |headers: HeaderMap| async move {
+        assert!(valid_control_headers(&headers));
+        Json(json!([{
+            "connectionId": "connection-dead", "providerAccountId": "account-old", "name": "Example Checking",
+            "type": "checking", "currency": "USD", "mask": "0000", "providerGeneration": 1, "assets": []
+        }]))
+    };
+    let admit = {
+        let admitted = Arc::clone(&admitted);
+        move |headers: HeaderMap, Json(body): Json<Value>| {
+            let admitted = Arc::clone(&admitted);
+            async move {
+                assert!(valid_control_headers(&headers));
+                *admitted.lock().unwrap() =
+                    Some(body["wealthfolioAccountId"].as_str().unwrap().to_owned());
+                Json(json!({
+                    "wealthfolioAccountId": body["wealthfolioAccountId"],
+                    "providerGeneration": body["providerGeneration"],
+                    "receiverAccessGeneration": body["receiverAccessGeneration"],
+                    "baselineStatus": "verified",
+                    "baselineDigest": body["databaseStateDigest"],
+                    "assetMappingDigest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+                }))
+            }
+        }
+    };
+    let admissions = {
+        let admitted = Arc::clone(&admitted);
+        let moves = Arc::clone(&moves);
+        move |headers: HeaderMap| {
+            let admitted = Arc::clone(&admitted);
+            let moves = Arc::clone(&moves);
+            async move {
+                assert!(valid_control_headers(&headers));
+                let account = admitted.lock().unwrap().clone().unwrap();
+                Json(if moves.lock().unwrap().is_empty() {
+                    json!([{
+                        "wealthfolioAccountId": account, "connectionId": "connection-dead",
+                        "providerAccountId": "account-old", "providerGeneration": 1,
+                        "reissuedAs": {"connectionId": "connection-live", "providerAccountId": "account-new"}
+                    }])
+                } else {
+                    json!([{
+                        "wealthfolioAccountId": account, "connectionId": "connection-live",
+                        "providerAccountId": "account-new", "providerGeneration": 4
+                    }])
+                })
+            }
+        }
+    };
+    let moved = {
+        let moves = Arc::clone(&moves);
+        move |headers: HeaderMap, Json(body): Json<Value>| {
+            let moves = Arc::clone(&moves);
+            async move {
+                assert!(valid_control_headers(&headers));
+                if body["providerAccountId"] != "account-new" {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({"error":"request_failed"})),
+                    );
+                }
+                moves.lock().unwrap().push(body.clone());
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "wealthfolioAccountId": body["wealthfolioAccountId"],
+                        "connectionId": body["connectionId"],
+                        "providerAccountId": body["providerAccountId"],
+                        "providerGeneration": 4
+                    })),
+                )
+            }
+        }
+    };
+    let router = Router::new()
+        .route(
+            "/control/v1/provider-connections/plaid/accounts",
+            get(accounts),
+        )
+        .route("/control/v1/provider-connections/plaid/admit", post(admit))
+        .route(
+            "/control/v1/provider-connections/plaid/admissions",
+            get(admissions),
+        )
+        .route(
+            "/control/v1/provider-connections/plaid/admissions/move",
+            post(moved),
+        );
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() })
+}
+
 async fn authenticated_app(root: &TempDir) -> (Router, String) {
     let config = config(root, true);
     let state = build_state(&config).await.unwrap();
@@ -432,8 +537,8 @@ async fn list_proxies_only_typed_status_and_overrides_injected_subject() {
             assert_eq!(
                 provider["connections"],
                 json!([
-                    {"connectionId":"item-1","label":"Checking •••• 1234","needsReauth":false},
-                    {"connectionId":"item-2","label":"Venture Card •••• 5678","needsReauth":true,"reason":"NO_ACCOUNTS"}
+                    {"connectionId":"item-1","label":"Checking •••• 1234","institutionName":"Example Bank","providerAccountIds":["account-1"],"needsReauth":false},
+                    {"connectionId":"item-2","label":"Venture Card •••• 5678","providerAccountIds":[],"needsReauth":true,"reason":"NO_ACCOUNTS"}
                 ])
             );
         } else {
@@ -999,4 +1104,131 @@ async fn unauthenticated_and_unknown_provider_requests_are_rejected_before_proxy
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
+}
+
+#[tokio::test]
+async fn reissued_plaid_account_moves_and_keeps_its_account() {
+    let _guard = TEST_DB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let root = tempdir().unwrap();
+    let moves = Arc::new(Mutex::new(Vec::new()));
+    let control = start_reissue_control_server(&root, Arc::clone(&moves)).await;
+    let (app, token) = authenticated_app(&root).await;
+    let call = |method: &str, path: &str, body: Option<Value>| {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1/provider-connections/plaid/{path}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        let request = match body {
+            Some(body) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap())
+        }
+    };
+
+    let (status, admitted) = call(
+        "POST",
+        "admit",
+        Some(json!({"connectionId":"connection-dead","providerAccountId":"account-old","name":"Example Checking"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unexpected admission: {admitted}");
+    let account_id = admitted["accountId"].as_str().unwrap().to_owned();
+    let recorded = || {
+        let db = rusqlite::Connection::open(root.path().join("app.db")).unwrap();
+        db.query_row(
+            "SELECT accounts.provider_account_id,mapping.connection_id,mapping.provider_account_id,mapping.provider_generation,(SELECT count(*) FROM accounts) FROM accounts JOIN provider_account_connections mapping ON mapping.account_id=accounts.id WHERE accounts.id=?1",
+            [&account_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let before = recorded();
+    assert_eq!(
+        (
+            before.0.as_str(),
+            before.1.as_str(),
+            before.2.as_str(),
+            before.3
+        ),
+        ("account-old", "connection-dead", "account-old", 1)
+    );
+
+    let target = json!({"accountId":account_id,"connectionId":"connection-live","providerAccountId":"account-new"});
+    let (status, offered) = call("GET", "reissued-accounts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(offered, json!([target]));
+
+    // A target Finance Sync refuses changes nothing here.
+    let (status, _) = call(
+        "POST",
+        "reissued-accounts/move",
+        Some(json!({"accountId":account_id,"connectionId":"connection-live","providerAccountId":"account-other"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(recorded(), before);
+
+    // A target another account is recorded under is refused before Finance Sync is asked.
+    let db = rusqlite::Connection::open(root.path().join("app.db")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    db.execute(
+        "INSERT INTO provider_account_connections(account_id,provider,connection_id,provider_account_id,provider_generation) VALUES('other-account','plaid','connection-live','account-new',1)",
+        [],
+    )
+    .unwrap();
+    let (status, _) = call("POST", "reissued-accounts/move", Some(target.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(moves.lock().unwrap().is_empty());
+    assert_eq!(recorded(), before);
+    db.execute(
+        "DELETE FROM provider_account_connections WHERE account_id='other-account'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    // Repeating a completed move is safe.
+    for _ in 0..2 {
+        let (status, moved) = call("POST", "reissued-accounts/move", Some(target.clone())).await;
+        assert_eq!(status, StatusCode::OK, "unexpected move: {moved}");
+        assert_eq!(moved, json!({"accountId":account_id}));
+    }
+    assert_eq!(
+        moves.lock().unwrap().first(),
+        Some(
+            &json!({"wealthfolioAccountId":account_id,"connectionId":"connection-live","providerAccountId":"account-new"})
+        )
+    );
+    let after = recorded();
+    assert_eq!(
+        (
+            after.0.as_str(),
+            after.1.as_str(),
+            after.2.as_str(),
+            after.3,
+            after.4
+        ),
+        ("account-new", "connection-live", "account-new", 4, before.4)
+    );
+    let (status, offered) = call("GET", "reissued-accounts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(offered, json!([]));
+    control.abort();
 }

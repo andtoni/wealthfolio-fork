@@ -30,6 +30,7 @@ const MAX_LINK_VALUE_BYTES: usize = 8 * 1024;
 const MAX_PLAID_CONNECTION_ID_BYTES: usize = 512;
 const MAX_PLAID_CONNECTIONS: usize = 64;
 const MAX_CONNECTION_LABEL_BYTES: usize = 1024;
+const MAX_PLAID_CONNECTION_ACCOUNTS: usize = 256;
 const MAX_CONNECTION_REASON_BYTES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -104,11 +105,16 @@ pub enum ProviderStatus {
 /// One connected Plaid Item. `connection_id` is the exact selection the Plaid
 /// update route accepts; the label holds account names and masks only. `reason`
 /// is a fixed code from Finance Sync's allowlist, never provider text.
+/// `institution_name` is the bank's display name and `provider_account_ids`
+/// are the Item's connected accounts, so an account can be shown with its bank.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConnectionSummary {
     pub connection_id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub institution_name: Option<String>,
+    pub provider_account_ids: Vec<String>,
     pub needs_reauth: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -275,6 +281,52 @@ struct FinanceSyncAdmissionStatus {
     baseline_status: String,
     baseline_digest: Option<String>,
     asset_mapping_digest: String,
+}
+
+/// Where Finance Sync holds one connected Plaid account. `reissued_as` names
+/// the account id its bank now returns it under, when the last sync saw one.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FinanceSyncPlaidAdmission {
+    wealthfolio_account_id: String,
+    connection_id: String,
+    provider_account_id: String,
+    provider_generation: i64,
+    reissued_as: Option<FinanceSyncProviderAccount>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FinanceSyncProviderAccount {
+    connection_id: String,
+    provider_account_id: String,
+}
+
+/// A Plaid account whose connection can be moved to the provider account its
+/// bank re-issued it as. The move route takes one entry back unchanged.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReissuedProviderAccount {
+    pub account_id: String,
+    pub connection_id: String,
+    pub provider_account_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FinanceSyncAdmissionMove<'a> {
+    wealthfolio_account_id: &'a str,
+    connection_id: &'a str,
+    provider_account_id: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FinanceSyncMovedAdmission {
+    wealthfolio_account_id: String,
+    connection_id: String,
+    provider_account_id: String,
+    provider_generation: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -676,6 +728,16 @@ fn validate_list(statuses: &[ProviderConnectionStatus]) -> ApiResult<()> {
                     || connection.label.is_empty()
                     || connection.label.len() > MAX_CONNECTION_LABEL_BYTES
                     || connection.label.chars().any(char::is_control)
+                    || connection.institution_name.as_deref().is_some_and(|name| {
+                        name.is_empty()
+                            || name.len() > MAX_CONNECTION_LABEL_BYTES
+                            || name.chars().any(char::is_control)
+                    })
+                    || connection.provider_account_ids.len() > MAX_PLAID_CONNECTION_ACCOUNTS
+                    || connection
+                        .provider_account_ids
+                        .iter()
+                        .any(|id| id.is_empty() || id.len() > MAX_LINK_VALUE_BYTES)
                     || connection
                         .reason
                         .as_deref()
@@ -1771,6 +1833,257 @@ async fn admit_provider_account(
     }))
 }
 
+/// The Finance Sync connection and provider account this database records for an account.
+fn provider_account_connection(
+    db_path: &str,
+    account_id: &str,
+) -> ApiResult<Option<(String, String)>> {
+    use rusqlite::OptionalExtension;
+    let connection = rusqlite::Connection::open(db_path)
+        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    connection
+        .query_row(
+            "SELECT connection_id,provider_account_id FROM provider_account_connections WHERE account_id=?1 AND provider='plaid'",
+            [account_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| ApiError::Internal(error.to_string()))
+}
+
+/// An account its bank re-issued is offered for a move to where it is returned
+/// now. So is an account Finance Sync already holds elsewhere than this
+/// database records: that finishes a move interrupted after Finance Sync
+/// completed it.
+fn reissued_provider_account(
+    admission: &FinanceSyncPlaidAdmission,
+    recorded: Option<&(String, String)>,
+    recorded_provider_account_id: Option<&str>,
+) -> Option<ReissuedProviderAccount> {
+    let target = match admission.reissued_as.as_ref() {
+        Some(reissued) => (&reissued.connection_id, &reissued.provider_account_id),
+        None => {
+            let held = (&admission.connection_id, &admission.provider_account_id);
+            let recorded_elsewhere =
+                recorded.is_some_and(|(connection, account)| (connection, account) != held);
+            if !recorded_elsewhere
+                && recorded_provider_account_id == Some(admission.provider_account_id.as_str())
+            {
+                return None;
+            }
+            held
+        }
+    };
+    Some(ReissuedProviderAccount {
+        account_id: admission.wealthfolio_account_id.clone(),
+        connection_id: target.0.clone(),
+        provider_account_id: target.1.clone(),
+    })
+}
+
+fn valid_link_value(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_LINK_VALUE_BYTES && !value.chars().any(char::is_control)
+}
+
+async fn list_reissued_plaid_accounts(
+    State(state): State<Arc<AppState>>,
+    auth_subject: Option<Extension<AuthenticatedSubject>>,
+) -> ApiResult<Json<Vec<ReissuedProviderAccount>>> {
+    if state.auth.is_none() && state.oidc.is_none() {
+        return Err(ApiError::Unauthorized(
+            "Authentication is required.".to_string(),
+        ));
+    }
+    let subject = subject(auth_subject)?;
+    let admissions: Vec<FinanceSyncPlaidAdmission> = FinanceSyncControl::from_env()?
+        .get(
+            "/control/v1/provider-connections/plaid/admissions",
+            subject.as_str(),
+        )
+        .await?;
+    let accounts = state.account_service.get_all_accounts()?;
+    let mut reissued = Vec::new();
+    for admission in &admissions {
+        let targets = admission
+            .reissued_as
+            .iter()
+            .flat_map(|target| [&target.connection_id, &target.provider_account_id]);
+        if admission.provider_generation < 1
+            || ![&admission.connection_id, &admission.provider_account_id]
+                .into_iter()
+                .chain(targets)
+                .all(|value| valid_link_value(value))
+        {
+            return Err(service_unavailable());
+        }
+        let Some(account) = accounts.iter().find(|account| {
+            account.id == admission.wealthfolio_account_id
+                && account.provider.as_deref() == Some("plaid")
+        }) else {
+            continue;
+        };
+        let recorded = provider_account_connection(&state.db_path, &account.id)?;
+        reissued.extend(reissued_provider_account(
+            admission,
+            recorded.as_ref(),
+            account.provider_account_id.as_deref(),
+        ));
+    }
+    Ok(Json(reissued))
+}
+
+/// Records the provider account an existing account moved to. The account's
+/// provider identity is otherwise immutable; a move is the one event that
+/// changes it, and only after Finance Sync has completed it. Relink handoffs
+/// belong to the previous connection's generations and are dropped with it.
+fn rebind_provider_account(
+    db_path: &str,
+    account_id: &str,
+    moved: &FinanceSyncMovedAdmission,
+) -> ApiResult<()> {
+    let mut connection = rusqlite::Connection::open(db_path)
+        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    let rebound = (|| {
+        transaction.execute(
+            "DELETE FROM provider_account_relink_handoffs WHERE account_id=?1 AND EXISTS(SELECT 1 FROM provider_account_connections WHERE account_id=?1 AND (connection_id<>?2 OR provider_account_id<>?3))",
+            rusqlite::params![account_id, moved.connection_id, moved.provider_account_id],
+        )?;
+        transaction.execute(
+            "DELETE FROM provider_account_connections WHERE account_id=?1 AND (connection_id<>?2 OR provider_account_id<>?3)",
+            rusqlite::params![account_id, moved.connection_id, moved.provider_account_id],
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO provider_account_connections(account_id,provider,connection_id,provider_account_id,provider_generation) VALUES(?1,'plaid',?2,?3,?4)",
+            rusqlite::params![account_id, moved.connection_id, moved.provider_account_id, moved.provider_generation],
+        )?;
+        let bound: i64 = transaction.query_row(
+            "SELECT count(*) FROM provider_account_connections WHERE account_id=?1 AND provider='plaid' AND connection_id=?2 AND provider_account_id=?3",
+            rusqlite::params![account_id, moved.connection_id, moved.provider_account_id],
+            |row| row.get(0),
+        )?;
+        if bound != 1 {
+            return Ok(false);
+        }
+        transaction.execute(
+            "UPDATE accounts SET provider_account_id=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND provider='plaid' AND provider_account_id IS NOT ?2",
+            rusqlite::params![account_id, moved.provider_account_id],
+        )?;
+        transaction.commit()?;
+        Ok(true)
+    })()
+    .map_err(|error: rusqlite::Error| ApiError::Internal(error.to_string()))?;
+    if !rebound {
+        return Err(ApiError::BadRequest(
+            "Provider account identity conflicts with an existing connection mapping.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn subject_holds_account(
+    db_path: &str,
+    deployment_id: &str,
+    subject: &str,
+    account_id: &str,
+) -> ApiResult<bool> {
+    let connection = rusqlite::Connection::open(db_path)
+        .map_err(|error| ApiError::Internal(error.to_string()))?;
+    connection
+        .query_row(
+            "SELECT count(*) FROM account_access_epochs WHERE deployment_id=?1 AND account_id=?2 AND person_subject_id=?3 AND end_generation IS NULL",
+            rusqlite::params![deployment_id, account_id, subject],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|count| count > 0)
+        .map_err(|error| ApiError::Internal(error.to_string()))
+}
+
+async fn move_reissued_plaid_account(
+    State(state): State<Arc<AppState>>,
+    auth_subject: Option<Extension<AuthenticatedSubject>>,
+    Json(request): Json<ReissuedProviderAccount>,
+) -> ApiResult<Json<AdmittedProviderAccount>> {
+    if state.auth.is_none() && state.oidc.is_none() {
+        return Err(ApiError::Unauthorized(
+            "Authentication is required.".to_string(),
+        ));
+    }
+    let subject = subject(auth_subject)?;
+    if ![
+        &request.account_id,
+        &request.connection_id,
+        &request.provider_account_id,
+    ]
+    .into_iter()
+    .all(|value| valid_link_value(value))
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid provider account selection.".to_string(),
+        ));
+    }
+    let account = state
+        .account_service
+        .get_all_accounts()?
+        .into_iter()
+        .find(|account| {
+            account.id == request.account_id && account.provider.as_deref() == Some("plaid")
+        })
+        .ok_or_else(|| {
+            ApiError::BadRequest("Provider account is no longer available.".to_string())
+        })?;
+    if !subject_holds_account(
+        &state.db_path,
+        &state.deployment_id,
+        subject.as_str(),
+        &account.id,
+    )? {
+        return Err(ApiError::Forbidden(
+            "Provider account is bound to another authenticated subject.".to_string(),
+        ));
+    }
+    // Checked before Finance Sync moves anything: a target another account is
+    // recorded under could not be recorded for this one afterwards.
+    if mapped_provider_account_id(
+        &state.db_path,
+        ProviderKind::Plaid,
+        &request.connection_id,
+        &request.provider_account_id,
+    )?
+    .is_some_and(|(mapped, _)| mapped != account.id)
+    {
+        return Err(ApiError::BadRequest(
+            "Provider account identity conflicts with an existing connection mapping.".to_string(),
+        ));
+    }
+    // Finance Sync accepts only a move its last sync observed, or one it has
+    // already completed, so repeating this request is safe.
+    let moved: FinanceSyncMovedAdmission = FinanceSyncControl::from_env()?
+        .post(
+            "/control/v1/provider-connections/plaid/admissions/move",
+            subject.as_str(),
+            Some(&FinanceSyncAdmissionMove {
+                wealthfolio_account_id: &account.id,
+                connection_id: &request.connection_id,
+                provider_account_id: &request.provider_account_id,
+            }),
+        )
+        .await?;
+    if moved.wealthfolio_account_id != account.id
+        || moved.connection_id != request.connection_id
+        || moved.provider_account_id != request.provider_account_id
+        || moved.provider_generation < 1
+    {
+        return Err(service_unavailable());
+    }
+    rebind_provider_account(&state.db_path, &account.id, &moved)?;
+    Ok(Json(AdmittedProviderAccount {
+        account_id: account.id,
+    }))
+}
+
 pub fn router() -> Router<Arc<AppState>> {
     let router = Router::new().route("/provider-connections", get(list_provider_connections));
     let router = if crate::features::investec_card_lifecycle_link_enabled() {
@@ -1799,6 +2112,14 @@ pub fn router() -> Router<Arc<AppState>> {
             post(complete_plaid_update),
         )
         .route(
+            "/provider-connections/plaid/reissued-accounts",
+            get(list_reissued_plaid_accounts),
+        )
+        .route(
+            "/provider-connections/plaid/reissued-accounts/move",
+            post(move_reissued_plaid_account),
+        )
+        .route(
             "/provider-connections/{provider}/accounts",
             get(list_discovered_accounts),
         )
@@ -1811,6 +2132,53 @@ pub fn router() -> Router<Arc<AppState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reissued_account_is_offered_for_its_new_place_or_to_finish_an_interrupted_move() {
+        let admission = |reissued: bool| FinanceSyncPlaidAdmission {
+            wealthfolio_account_id: "account-1".to_string(),
+            connection_id: "connection-a".to_string(),
+            provider_account_id: "provider-old".to_string(),
+            provider_generation: 2,
+            reissued_as: reissued.then(|| FinanceSyncProviderAccount {
+                connection_id: "connection-b".to_string(),
+                provider_account_id: "provider-new".to_string(),
+            }),
+        };
+        let offer = |connection: &str, provider_account: &str| {
+            Some(ReissuedProviderAccount {
+                account_id: "account-1".to_string(),
+                connection_id: connection.to_string(),
+                provider_account_id: provider_account.to_string(),
+            })
+        };
+        let recorded = ("connection-a".to_string(), "provider-old".to_string());
+        let elsewhere = ("connection-z".to_string(), "provider-old".to_string());
+
+        // Settled: Finance Sync holds the account where this database records it.
+        assert_eq!(
+            reissued_provider_account(&admission(false), Some(&recorded), Some("provider-old")),
+            None
+        );
+        // An account admitted before connection mappings were recorded is settled too.
+        assert_eq!(
+            reissued_provider_account(&admission(false), None, Some("provider-old")),
+            None
+        );
+        assert_eq!(
+            reissued_provider_account(&admission(true), Some(&recorded), Some("provider-old")),
+            offer("connection-b", "provider-new")
+        );
+        // Finance Sync completed a move this database has not recorded yet.
+        assert_eq!(
+            reissued_provider_account(&admission(false), Some(&elsewhere), Some("provider-old")),
+            offer("connection-a", "provider-old")
+        );
+        assert_eq!(
+            reissued_provider_account(&admission(false), Some(&recorded), Some("provider-stale")),
+            offer("connection-a", "provider-old")
+        );
+    }
 
     #[test]
     fn control_url_requires_plain_http_or_https_origin() {
@@ -1952,34 +2320,43 @@ mod tests {
 
     #[test]
     fn list_accepts_only_bounded_plaid_connection_summaries() {
-        let valid =
-            r#"[{"connectionId":"item-1","label":"Checking •••• 1234","needsReauth":true}]"#;
+        let valid = r#"[{"connectionId":"item-1","label":"Checking •••• 1234","providerAccountIds":["account-1"],"needsReauth":true}]"#;
         assert!(validate_list(&[status_with_connections(ProviderKind::Plaid, valid)]).is_ok());
         assert!(validate_list(&[status_with_connections(ProviderKind::Mercury, valid)]).is_err());
-        let with_reason = r#"[{"connectionId":"item-1","label":"Checking","needsReauth":true,"reason":"ACCOUNT_NOT_RETURNED"}]"#;
+        let with_reason = r#"[{"connectionId":"item-1","label":"Checking","providerAccountIds":["account-1"],"needsReauth":true,"reason":"ACCOUNT_NOT_RETURNED"}]"#;
         assert!(
             validate_list(&[status_with_connections(ProviderKind::Plaid, with_reason)]).is_ok()
         );
 
+        let with_bank = r#"[{"connectionId":"item-1","label":"Checking","institutionName":"Example Bank","providerAccountIds":[],"needsReauth":false}]"#;
+        assert!(validate_list(&[status_with_connections(ProviderKind::Plaid, with_bank)]).is_ok());
+
         for invalid in [
-            r#"[{"connectionId":"","label":"Checking","needsReauth":false}]"#.to_string(),
-            r#"[{"connectionId":"item\u0000","label":"Checking","needsReauth":false}]"#.to_string(),
-            r#"[{"connectionId":"item-1","label":"","needsReauth":false}]"#.to_string(),
-            r#"[{"connectionId":"item-1","label":"line\nbreak","needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"Checking","institutionName":"","providerAccountIds":[],"needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"Checking","institutionName":"Example\nBank","providerAccountIds":[],"needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"Checking","providerAccountIds":[""],"needsReauth":false}]"#.to_string(),
             format!(
-                r#"[{{"connectionId":"{}","label":"Checking","needsReauth":false}}]"#,
+                r#"[{{"connectionId":"item-1","label":"Checking","institutionName":"{}","providerAccountIds":[],"needsReauth":false}}]"#,
+                "n".repeat(MAX_CONNECTION_LABEL_BYTES + 1)
+            ),
+            r#"[{"connectionId":"","label":"Checking","providerAccountIds":["account-1"],"needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item\u0000","label":"Checking","providerAccountIds":["account-1"],"needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"","providerAccountIds":["account-1"],"needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"line\nbreak","providerAccountIds":["account-1"],"needsReauth":false}]"#.to_string(),
+            format!(
+                r#"[{{"connectionId":"{}","label":"Checking","providerAccountIds":["account-1"],"needsReauth":false}}]"#,
                 "i".repeat(MAX_PLAID_CONNECTION_ID_BYTES + 1)
             ),
             format!(
-                r#"[{{"connectionId":"item-1","label":"{}","needsReauth":false}}]"#,
+                r#"[{{"connectionId":"item-1","label":"{}","providerAccountIds":["account-1"],"needsReauth":false}}]"#,
                 "l".repeat(MAX_CONNECTION_LABEL_BYTES + 1)
             ),
-            r#"[{"connectionId":"item-1","label":"A","needsReauth":false},{"connectionId":"item-1","label":"B","needsReauth":false}]"#.to_string(),
-            r#"[{"connectionId":"item-1","label":"A","needsReauth":true,"reason":""}]"#.to_string(),
-            r#"[{"connectionId":"item-1","label":"A","needsReauth":true,"reason":"the login at Example Bank expired"}]"#.to_string(),
-            r#"[{"connectionId":"item-1","label":"A","needsReauth":true,"reason":"item_login_required"}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"A","providerAccountIds":["account-1"],"needsReauth":false},{"connectionId":"item-1","label":"B","providerAccountIds":["account-1"],"needsReauth":false}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"A","providerAccountIds":["account-1"],"needsReauth":true,"reason":""}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"A","providerAccountIds":["account-1"],"needsReauth":true,"reason":"the login at Example Bank expired"}]"#.to_string(),
+            r#"[{"connectionId":"item-1","label":"A","providerAccountIds":["account-1"],"needsReauth":true,"reason":"item_login_required"}]"#.to_string(),
             format!(
-                r#"[{{"connectionId":"item-1","label":"A","needsReauth":true,"reason":"{}"}}]"#,
+                r#"[{{"connectionId":"item-1","label":"A","providerAccountIds":["account-1"],"needsReauth":true,"reason":"{}"}}]"#,
                 "R".repeat(MAX_CONNECTION_REASON_BYTES + 1)
             ),
         ] {
@@ -1993,7 +2370,7 @@ mod tests {
     #[test]
     fn strict_list_schema_rejects_durable_or_unknown_connection_fields() {
         for json in [
-            r#"{"provider":"plaid","status":"configured","message":"ok","connections":[{"connectionId":"item-1","label":"Checking","needsReauth":false,"accessToken":"durable"}]}"#,
+            r#"{"provider":"plaid","status":"configured","message":"ok","connections":[{"connectionId":"item-1","label":"Checking","providerAccountIds":["account-1"],"needsReauth":false,"accessToken":"durable"}]}"#,
             r#"{"provider":"plaid","status":"configured","message":"ok","connections":[{"connectionId":"item-1","label":"Checking"}]}"#,
             r#"{"provider":"plaid","status":"configured","message":"ok","accessToken":"durable"}"#,
         ] {

@@ -8,6 +8,7 @@ import {
   deleteCategorizationRule,
   importRulePreset,
   listCategorizationRules,
+  listCategoryGuesses,
   listCategorySuggestions,
   listRulePresets,
   removeRulePreset,
@@ -30,6 +31,15 @@ export function useCategorySuggestions() {
   return useQuery<CategorySuggestion[], Error>({
     queryKey: [QueryKeys.SPENDING_TRANSACTIONS, "category-suggestions"],
     queryFn: listCategorySuggestions,
+  });
+}
+
+/** Guessed for uncategorized transactions that have no suggestion from history. */
+export function useCategoryGuesses() {
+  return useQuery<CategorySuggestion[], Error>({
+    queryKey: [QueryKeys.SPENDING_TRANSACTIONS, "category-guesses"],
+    queryFn: listCategoryGuesses,
+    retry: false,
   });
 }
 

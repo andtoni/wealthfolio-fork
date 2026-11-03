@@ -279,6 +279,7 @@ export function NetWorthContent() {
         style={{
           backgroundImage: pageWash(
             (parsedData?.netWorth ?? 0) < 0 ? "var(--destructive)" : THEME_COLOR,
+            280,
           ),
         }}
       >

@@ -324,6 +324,8 @@ export {
   completePlaidUpdate,
   listDiscoveredProviderAccounts,
   listProviderConnections,
+  listReissuedPlaidAccounts,
+  moveReissuedPlaidAccount,
   startPlaidUpdate,
   startProviderConnection,
 } from "../shared/provider-connections";

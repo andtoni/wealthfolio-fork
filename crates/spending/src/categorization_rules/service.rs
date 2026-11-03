@@ -3,21 +3,21 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use tokio::sync::Mutex;
-use wealthfolio_core::activities::{Activity, ActivityRepositoryTrait};
+use wealthfolio_core::activities::{Activity, ActivityRepositoryTrait, ActivityStatus};
 
 use super::matcher::{
     compile_regex_pattern, compile_rules, match_compiled_where, MAX_REGEX_PATTERN_LEN,
 };
 use super::model::{
-    CategorizationRule, CategorySuggestion, NewCategorizationRule, RuleMatchType,
-    UpdateCategorizationRule,
+    CategorizationRule, CategorySuggestion, GuessInputs, LabelledName, NewCategorizationRule,
+    RuleMatchType, UpdateCategorizationRule,
 };
 use super::presets::{self, ImportPresetResult, RemovePresetResult, RulePresetSummary};
 use super::traits::CategorizationRulesRepositoryTrait;
 use crate::activity_assignments::{
     ActivityTaxonomyAssignment, ActivityTaxonomyAssignmentService, NewActivityTaxonomyAssignment,
 };
-use crate::cash_activities::CashActivityServiceTrait;
+use crate::cash_activities::{CashActivity, CashActivityServiceTrait};
 use crate::error::SpendingError;
 
 pub struct CategorizationRulesService {
@@ -120,7 +120,11 @@ impl CategorizationRulesService {
         let activities = self
             .activity_repo
             .get_activities_by_account_ids(account_ids)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            .into_iter()
+            // A retired card hold has been replaced by its posted charge.
+            .filter(|a| a.status != ActivityStatus::Void)
+            .collect::<Vec<_>>();
 
         let ids: Vec<String> = activities.iter().map(|a| a.id.clone()).collect();
         let assignments = self.assignment_service.list_for_activities(&ids).await?;
@@ -240,37 +244,17 @@ impl CategorizationRulesService {
     /// often been given by hand, when one category leads. These are offered
     /// for one-tap confirmation; `rerun_all` writes the confident ones itself.
     pub async fn suggestions(&self, account_ids: &[String]) -> Result<Vec<CategorySuggestion>> {
-        let activities = self
-            .activity_repo
-            .get_activities_by_account_ids(account_ids)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        let ids: Vec<String> = activities.iter().map(|a| a.id.clone()).collect();
-        let assignments = self.assignment_service.list_for_activities(&ids).await?;
-        let categorized: std::collections::HashSet<(&str, &str)> = assignments
-            .iter()
-            .map(|a| (a.activity_id.as_str(), a.taxonomy_id.as_str()))
-            .collect();
-        let buckets = self
-            .cash_activity_service
-            .get_by_activity_ids(&ids)
-            .await?
-            .into_iter()
-            .map(|row| (row.activity.id, row.cash_flow_bucket))
-            .collect::<HashMap<_, _>>();
+        let (activities, assignments, rows) = self.labelled_activities(account_ids).await?;
         let leading = self
             .merchant_categories(&activities, &assignments, leads)
             .await?;
 
-        Ok(activities
-            .iter()
-            .filter_map(|a| {
-                let taxonomy_id = buckets.get(&a.id)?.taxonomy_id()?;
-                if categorized.contains(&(a.id.as_str(), taxonomy_id)) {
-                    return None;
-                }
+        Ok(uncategorized(&activities, &assignments, &rows)
+            .filter_map(|(a, row, taxonomy_id)| {
                 let learned = leading.get(&(merchant_key(a)?, taxonomy_id))?;
                 Some(CategorySuggestion {
                     activity_id: a.id.clone(),
+                    activity: row.clone(),
                     taxonomy_id: taxonomy_id.to_string(),
                     category_id: learned.category_id.clone(),
                     agreeing: learned.agreeing,
@@ -278,6 +262,80 @@ impl CategorizationRulesService {
                 })
             })
             .collect())
+    }
+
+    /// The uncategorized activities `suggestions` has nothing for, with the
+    /// names you have labelled by hand to guess their categories from.
+    pub async fn guess_inputs(&self, account_ids: &[String]) -> Result<GuessInputs> {
+        let (activities, assignments, rows) = self.labelled_activities(account_ids).await?;
+        let leading = self
+            .merchant_categories(&activities, &assignments, leads)
+            .await?;
+
+        let unsuggested = uncategorized(&activities, &assignments, &rows)
+            .filter(|(a, _, taxonomy_id)| {
+                merchant_key(a).is_none_or(|key| !leading.contains_key(&(key, *taxonomy_id)))
+            })
+            .map(|(_, row, taxonomy_id)| (row.clone(), taxonomy_id))
+            .collect();
+
+        let mut newest_first: Vec<&Activity> = activities.iter().collect();
+        newest_first.sort_by_key(|a| std::cmp::Reverse(a.activity_date));
+        let by_activity: HashMap<&str, Vec<&ActivityTaxonomyAssignment>> = assignments
+            .iter()
+            .filter(|a| a.source == "manual")
+            .fold(HashMap::new(), |mut map, a| {
+                map.entry(a.activity_id.as_str()).or_default().push(a);
+                map
+            });
+        let mut seen = std::collections::HashSet::new();
+        let mut examples = Vec::new();
+        for a in newest_first {
+            let Some(name) = a.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            for label in by_activity.get(a.id.as_str()).into_iter().flatten() {
+                if examples.len() < MAX_GUESS_EXAMPLES
+                    && seen.insert((name.to_lowercase(), label.taxonomy_id.as_str()))
+                {
+                    examples.push(LabelledName {
+                        name: name.to_string(),
+                        taxonomy_id: label.taxonomy_id.clone(),
+                        category_id: label.category_id.clone(),
+                    });
+                }
+            }
+        }
+        Ok(GuessInputs {
+            unsuggested,
+            examples,
+        })
+    }
+
+    /// The spending accounts' activities, their category assignments, and
+    /// their cash rows by activity id.
+    async fn labelled_activities(
+        &self,
+        account_ids: &[String],
+    ) -> Result<(
+        Vec<Activity>,
+        Vec<ActivityTaxonomyAssignment>,
+        HashMap<String, CashActivity>,
+    )> {
+        let activities = self
+            .activity_repo
+            .get_activities_by_account_ids(account_ids)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let ids: Vec<String> = activities.iter().map(|a| a.id.clone()).collect();
+        let assignments = self.assignment_service.list_for_activities(&ids).await?;
+        let rows = self
+            .cash_activity_service
+            .get_by_activity_ids(&ids)
+            .await?
+            .into_iter()
+            .map(|row| (row.activity.id.clone(), row))
+            .collect();
+        Ok((activities, assignments, rows))
     }
 
     /// The category you have given each merchant by hand, keyed by (merchant
@@ -463,6 +521,31 @@ struct LearnedCategory {
 /// Written automatically: at least two labels, four in five agreeing.
 fn confident(top: usize, _runner_up: usize, total: usize) -> bool {
     total >= 2 && top * 5 >= total * 4
+}
+
+/// How many hand-labelled names a guess is given to learn from.
+const MAX_GUESS_EXAMPLES: usize = 250;
+
+/// Each activity that can take a category and has none, with its cash row and
+/// the taxonomy its category comes from.
+fn uncategorized<'a>(
+    activities: &'a [Activity],
+    assignments: &'a [ActivityTaxonomyAssignment],
+    rows: &'a HashMap<String, CashActivity>,
+) -> impl Iterator<Item = (&'a Activity, &'a CashActivity, &'static str)> {
+    let categorized: std::collections::HashSet<(&str, &str)> = assignments
+        .iter()
+        .map(|a| (a.activity_id.as_str(), a.taxonomy_id.as_str()))
+        .collect();
+    activities
+        .iter()
+        // A retired card hold has been replaced by its posted charge.
+        .filter(|a| a.status != ActivityStatus::Void)
+        .filter_map(move |a| {
+            let row = rows.get(&a.id)?;
+            let taxonomy_id = row.cash_flow_bucket.taxonomy_id()?;
+            (!categorized.contains(&(a.id.as_str(), taxonomy_id))).then_some((a, row, taxonomy_id))
+        })
 }
 
 /// Offered as a suggestion: one category ahead of every other.
@@ -1200,6 +1283,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rerun_skips_voided_card_holds() {
+        let rule = mk_rule("r1", "GROCER", "spending_categories", "cat_food", 10);
+        let rules_repo = Arc::new(MockRulesRepo {
+            rules: Mutex::new(vec![rule]),
+        });
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        let mut hold = mk_activity("hold1", "acct1", "GROCER");
+        hold.status = ActivityStatus::Void;
+        let activity_repo = Arc::new(MockActivityRepo {
+            activities: vec![hold],
+        });
+        let assignment_service = Arc::new(ActivityTaxonomyAssignmentService::new(
+            assignment_repo.clone() as Arc<dyn ActivityTaxonomyAssignmentRepositoryTrait>,
+        ));
+        let svc = CategorizationRulesService::new(
+            rules_repo as Arc<dyn CategorizationRulesRepositoryTrait>,
+            activity_repo.clone() as Arc<dyn ActivityRepositoryTrait>,
+            assignment_service,
+            mock_cash_activity_service(&activity_repo),
+        );
+
+        let matched = svc.rerun_all(&["acct1".to_string()], false).await.unwrap();
+
+        assert_eq!(matched, 0);
+        assert!(assignment_repo.writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn rerun_chooses_lower_priority_compatible_rule() {
         let wrong_bucket = mk_rule("wrong", "PAYROLL", "spending_categories", "cat_food", 20);
         let right_bucket = mk_rule("right", "PAYROLL", "income_sources", "cat_salary", 10);
@@ -1334,6 +1445,10 @@ mod tests {
             activities: vec![
                 mk_merchant_activity("once1", "seen-once"),
                 mk_merchant_activity("once2", "seen-once"),
+                Activity {
+                    status: ActivityStatus::Void,
+                    ..mk_merchant_activity("once3", "seen-once")
+                },
                 mk_merchant_activity("tie1", "tied"),
                 mk_merchant_activity("tie2", "tied"),
                 mk_merchant_activity("tie3", "tied"),
@@ -1357,9 +1472,31 @@ mod tests {
 
         assert_eq!(suggestions.len(), 1, "{suggestions:?}");
         assert_eq!(suggestions[0].activity_id, "once2");
+        assert_eq!(suggestions[0].activity.activity.id, "once2");
         assert_eq!(suggestions[0].taxonomy_id, "spending_categories");
         assert_eq!(suggestions[0].category_id, "cat_a");
         assert_eq!((suggestions[0].agreeing, suggestions[0].total), (1, 1));
+
+        // Everything else that can take a category is left for a guess.
+        let inputs = svc.guess_inputs(&["acct1".to_string()]).await.unwrap();
+        let mut unsuggested: Vec<(&str, &str)> = inputs
+            .unsuggested
+            .iter()
+            .map(|(row, taxonomy_id)| (row.activity.id.as_str(), *taxonomy_id))
+            .collect();
+        unsuggested.sort();
+        assert_eq!(
+            unsuggested,
+            vec![
+                ("gone2", "spending_categories"),
+                ("new1", "spending_categories"),
+                ("tie3", "spending_categories"),
+            ]
+        );
+        // The four hand labels share one name, so one example stands for them.
+        assert_eq!(inputs.examples.len(), 1, "{:?}", inputs.examples);
+        assert_eq!(inputs.examples[0].name, "CARD PURCHASE");
+        assert_eq!(inputs.examples[0].taxonomy_id, "spending_categories");
     }
 
     #[tokio::test]

@@ -1,5 +1,5 @@
 use std::sync::{atomic::AtomicBool, Arc, RwLock};
-use wealthfolio_ai::{AiProviderServiceTrait, ChatService};
+use wealthfolio_ai::{AiProviderServiceTrait, CategoryGuesser, ChatService};
 use wealthfolio_connect::BrokerSyncServiceTrait;
 use wealthfolio_core::{
     self, accounts,
@@ -72,6 +72,7 @@ pub struct ServiceContext {
     pub connect_service: Arc<ConnectService>,
     pub ai_provider_service: Arc<dyn AiProviderServiceTrait>,
     pub ai_chat_service: Arc<ChatService<TauriAiEnvironment>>,
+    pub category_guesser: Arc<CategoryGuesser<TauriAiEnvironment>>,
     pub agent_environment: Arc<dyn wealthfolio_agent_tools::AgentEnvironment>,
     pub mcp_audit_repository: Arc<McpAuditRepository>,
     pub pat_repository: Arc<PatRepository>,
@@ -249,6 +250,10 @@ impl ServiceContext {
 
     pub fn ai_chat_service(&self) -> Arc<ChatService<TauriAiEnvironment>> {
         Arc::clone(&self.ai_chat_service)
+    }
+
+    pub fn category_guesser(&self) -> Arc<CategoryGuesser<TauriAiEnvironment>> {
+        Arc::clone(&self.category_guesser)
     }
 
     pub fn agent_environment(&self) -> Arc<dyn wealthfolio_agent_tools::AgentEnvironment> {

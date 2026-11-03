@@ -1,26 +1,24 @@
 import { Fragment, useMemo } from "react";
-import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { LIST_ROW, SECTION_HEADING } from "@/components/dashboard-card";
-import { QueryKeys } from "@/lib/query-keys";
+import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { isProvisionalCardSpending } from "@/lib/original-currency";
-import type { Activity } from "@/lib/types";
+import type { TaxonomyCategory } from "@/lib/types";
 import { formatDateISO } from "@/lib/utils";
 import { Icons } from "@wealthfolio/ui";
 
-import { getActivityAssignments } from "../adapters/cash-activities";
 import {
   getActivitySpendingAmount,
   getEffectiveCashActivityType,
   isCashActivityIncome,
 } from "../lib/constants";
-import type { CategoryMetaMap } from "./category-chips";
+import { toRowVM } from "../lib/transactions-helpers";
+import type { CashActivity } from "../types/cash-activity";
 import { MerchantAvatar } from "./merchant-avatar";
 import { SplitAmount } from "./split-amount";
 
-const SPENDING_TAXONOMY = "spending_categories";
 const SHOWN = 8;
 const ALL_TRANSACTIONS = "/activities?tab=spending";
 
@@ -28,11 +26,9 @@ const ALL_TRANSACTIONS = "/activities?tab=spending";
 export function RecentTransactions({
   activities,
   accountTypeById,
-  categoriesMeta,
 }: {
-  activities: Activity[];
+  activities: CashActivity[];
   accountTypeById?: Map<string, string>;
-  categoriesMeta: CategoryMetaMap;
 }) {
   const { t } = useTranslation();
   const recent = useMemo(
@@ -53,13 +49,18 @@ export function RecentTransactions({
     [activities, accountTypeById],
   );
 
-  const assignmentQueries = useQueries({
-    queries: recent.map(({ activity }) => ({
-      queryKey: [QueryKeys.SPENDING_TRANSACTIONS, "assignments", activity.id],
-      queryFn: () => getActivityAssignments(activity.id),
-      staleTime: 30_000,
-    })),
-  });
+  // Income and savings are categorized in their own lists, apart from spending.
+  const spending = useTaxonomy("spending_categories");
+  const income = useTaxonomy("income_sources");
+  const savings = useTaxonomy("savings_categories");
+  const categoriesLoaded = Boolean(spending.data && income.data && savings.data);
+  const allCategories = useMemo(() => {
+    const map = new Map<string, TaxonomyCategory>();
+    (spending.data?.categories ?? []).forEach((c) => map.set(c.id, c));
+    (income.data?.categories ?? []).forEach((c) => map.set(c.id, c));
+    (savings.data?.categories ?? []).forEach((c) => map.set(c.id, c));
+    return map;
+  }, [spending.data?.categories, income.data?.categories, savings.data?.categories]);
 
   if (recent.length === 0) return null;
 
@@ -85,13 +86,11 @@ export function RecentTransactions({
         <Icons.ChevronRight className="text-muted-foreground h-5 w-5" aria-hidden="true" />
       </Link>
       <div className="pt-1">
-        {recent.map(({ activity, isIncome, spent }, index) => {
-          const assigned = assignmentQueries[index]?.data?.find(
-            (assignment) => assignment.taxonomyId === SPENDING_TAXONOMY,
-          );
-          const category = assigned ? categoriesMeta.get(assigned.categoryId) : undefined;
+        {recent.map(({ activity, isIncome, spent }) => {
+          const assigned = toRowVM(activity, allCategories).category;
+          const category = assigned ? allCategories.get(assigned.id) : undefined;
           const topCategory = category?.parentId
-            ? (categoriesMeta.get(category.parentId) ?? category)
+            ? (allCategories.get(category.parentId) ?? category)
             : category;
           const day = activity.activityDate.slice(0, 10);
           const heading = day === lastDay ? null : day;
@@ -116,9 +115,7 @@ export function RecentTransactions({
                   <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[13px] leading-snug">
                     <span className="truncate">
                       {topCategory?.name ??
-                        (assignmentQueries[index]?.isLoading
-                          ? " "
-                          : t("spending:dashboard.uncategorized"))}
+                        (categoriesLoaded ? t("spending:dashboard.uncategorized") : " ")}
                     </span>
                     {isProvisionalCardSpending(activity) && (
                       <span className="bg-foreground/[0.07] shrink-0 rounded px-1 text-[11px]">

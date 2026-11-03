@@ -220,6 +220,7 @@ export const COMMANDS: CommandMap = {
   delete_categorization_rule: { method: "DELETE", path: "/spending/rules" },
   rerun_categorization_rules: { method: "POST", path: "/spending/rules/rerun" },
   list_category_suggestions: { method: "GET", path: "/spending/category-suggestions" },
+  list_category_guesses: { method: "GET", path: "/spending/category-suggestions/guesses" },
   list_rule_presets: { method: "GET", path: "/spending/rule-presets" },
   import_rule_preset: { method: "POST", path: "/spending/rule-presets" },
   remove_rule_preset: { method: "DELETE", path: "/spending/rule-presets" },
@@ -423,6 +424,14 @@ export const COMMANDS: CommandMap = {
     path: "/provider-connections/{provider}/accounts",
   },
   admit_provider_account: { method: "POST", path: "/provider-connections/{provider}/admit" },
+  list_reissued_plaid_accounts: {
+    method: "GET",
+    path: "/provider-connections/plaid/reissued-accounts",
+  },
+  move_reissued_plaid_account: {
+    method: "POST",
+    path: "/provider-connections/plaid/reissued-accounts/move",
+  },
   link_investec_card_lifecycle: {
     method: "POST",
     path: "/provider-connections/investec/card-lifecycle-links",
@@ -534,6 +543,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
         };
         body = JSON.stringify({ connectionId, providerAccountId, name });
       }
+      break;
+    }
+    case "move_reissued_plaid_account": {
+      const { accountId, connectionId, providerAccountId } = payload as {
+        accountId: string;
+        connectionId: string;
+        providerAccountId: string;
+      };
+      body = JSON.stringify({ accountId, connectionId, providerAccountId });
       break;
     }
     case "link_investec_card_lifecycle": {
@@ -1490,6 +1508,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     // Spending categorization rules
     case "list_categorization_rules":
     case "list_category_suggestions":
+    case "list_category_guesses":
     case "list_rule_presets":
       break;
     case "create_categorization_rule": {

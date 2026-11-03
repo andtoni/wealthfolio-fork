@@ -498,6 +498,26 @@ describe("scope-based routing — performance filters", () => {
   });
 });
 
+describe("Plaid re-issued account routing", () => {
+  it("list → GET /provider-connections/plaid/reissued-accounts", async () => {
+    const mock = stubFetch([]);
+    await invoke("list_reissued_plaid_accounts");
+    const { url, method } = lastCall(mock);
+    expect(url).toBe("/api/v1/provider-connections/plaid/reissued-accounts");
+    expect(method).toBe("GET");
+  });
+
+  it("move → POST .../reissued-accounts/move with exactly the three fields", async () => {
+    const mock = stubFetch({});
+    const entry = { accountId: "acct-1", connectionId: "item-2", providerAccountId: "plaid-9" };
+    await invoke("move_reissued_plaid_account", { ...entry, extra: "ignored" });
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/provider-connections/plaid/reissued-accounts/move");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual(entry);
+  });
+});
+
 describe("Plaid update routing — start_plaid_update", () => {
   it("selected connection → POST /provider-connections/plaid/update with its id", async () => {
     const mock = stubFetch({});

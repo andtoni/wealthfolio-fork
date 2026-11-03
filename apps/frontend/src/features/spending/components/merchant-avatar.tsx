@@ -20,6 +20,8 @@ interface MerchantAvatarProps {
   tint?: string | null;
   /** Whether to look for a brand logo; money in and transfers show initials only. */
   logo?: boolean;
+  /** The brand to look the logo up by when it is not the name shown, such as an account's bank. */
+  logoName?: string;
   className?: string;
 }
 
@@ -29,6 +31,7 @@ export function MerchantAvatar({
   currency,
   tint,
   logo = true,
+  logoName = name ?? undefined,
   className,
 }: MerchantAvatarProps) {
   const [failed, setFailed] = useState(false);
@@ -44,9 +47,9 @@ export function MerchantAvatar({
       aria-hidden="true"
     >
       {name ? initials(name) : ""}
-      {name && logo && !failed && (
+      {logoName && logo && !failed && (
         <img
-          src={`/api/v1/merchant-logo?name=${encodeURIComponent(name)}&currency=${currency}`}
+          src={`/api/v1/merchant-logo?name=${encodeURIComponent(logoName)}&currency=${currency}`}
           alt=""
           loading="lazy"
           className="absolute inset-0 h-full w-full object-cover"

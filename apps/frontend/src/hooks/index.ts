@@ -1,3 +1,4 @@
+export * from "./use-account-bank-name";
 export * from "./use-accounts";
 export * from "./use-portfolios";
 export * from "./use-haptic-feedback";

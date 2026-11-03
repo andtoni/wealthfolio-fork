@@ -952,15 +952,16 @@
     "chip": "Suggest",
     "title_one": "{{count}} suggestion",
     "title_other": "{{count}} suggestions",
-    "subtitle": "From what you chose before",
-    "acceptSure_one": "Accept {{count}} sure",
-    "acceptSure_other": "Accept {{count}} sure",
+    "subtitle": "From what you chose before, and guesses for new names",
+    "acceptAll_one": "Accept {{count}}",
+    "acceptAll_other": "Accept all {{count}}",
     "sure": "Sure",
     "likely": "Likely",
     "guess": "Guess",
-    "more_one": "{{count}} more further down",
-    "more_other": "{{count}} more further down",
+    "showAll": "Show all {{count}}",
+    "showFewer": "Show fewer",
     "none": "Nothing to suggest yet",
+    "guessing": "Guessing the rest…",
     "askAssistant": "Ask the assistant"
   }
 }

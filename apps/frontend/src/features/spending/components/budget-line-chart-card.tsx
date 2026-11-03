@@ -546,6 +546,20 @@ const RING_DISC = 46;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 /** How many irregular categories are named under the bar before the rest are counted. */
 const IRREGULAR_LEGEND = 4;
+/** Rings shown before the chevron is tapped: two rows of four. */
+const RINGS_COLLAPSED = 8;
+
+type BudgetSpending = { categoryId: string; amount: number }[];
+
+/** What each top-level category spent in the cycle. */
+function spentByTopCategory(spendingBreakdown: BudgetSpending, categoriesMeta: CategoryMetaMap) {
+  const spentByTop = new Map<string, number>();
+  for (const row of spendingBreakdown) {
+    const topId = topCategoryId(row.categoryId, categoriesMeta);
+    spentByTop.set(topId, (spentByTop.get(topId) ?? 0) + row.amount);
+  }
+  return spentByTop;
+}
 
 /** Budget use as one ring per category, fullest first, in a grid that never scrolls sideways. */
 export function BudgetRings({
@@ -573,13 +587,11 @@ export function BudgetRings({
   const { isBalanceHidden } = useBalancePrivacy();
   // Folded, irregular spending is one line with its amount; the bar and names open on tap.
   const [irregularOpen, setIrregularOpen] = useState(false);
-  // Every category with a budget; the bar totals them all, the rings show the eight fullest.
+  const [ringsOpen, setRingsOpen] = useState(false);
+  // Every category with a budget; the bar totals them all, the rings show the eight fullest
+  // until the chevron opens the rest.
   const budgetedRows = useMemo(() => {
-    const spentByTop = new Map<string, number>();
-    for (const row of spendingBreakdown) {
-      const topId = topCategoryId(row.categoryId, categoriesMeta);
-      spentByTop.set(topId, (spentByTop.get(topId) ?? 0) + row.amount);
-    }
+    const spentByTop = spentByTopCategory(spendingBreakdown, categoriesMeta);
     return allocations
       .filter((al) => (al.target || 0) > 0)
       .map((al) => {
@@ -604,7 +616,10 @@ export function BudgetRings({
     }),
     [budgetedRows],
   );
-  const rings = budgetedRows.slice(0, 8);
+  const rings = ringsOpen ? budgetedRows : budgetedRows.slice(0, RINGS_COLLAPSED);
+  // Rings past the standard eight: a short last row sits centred.
+  const lastRowStart = rings.length - (rings.length % 4);
+  const lastRowOffset = [undefined, "col-start-4", "col-start-3", "col-start-2"][rings.length % 4];
 
   // Irregular spending: categories the plan gives nothing to but that were spent in,
   // whether they sit in a group, in an excluded group, or in no group at all.
@@ -670,8 +685,8 @@ export function BudgetRings({
           total={budgeted.target}
         />
       </div>
-      <div className="grid grid-cols-4 gap-x-2 gap-y-4">
-        {rings.map((ring) => {
+      <div className="grid grid-cols-8 gap-y-4">
+        {rings.map((ring, index) => {
           const color = budgetStatusColor(ring.pct);
           const over = ring.spent > ring.target;
           return (
@@ -680,7 +695,10 @@ export function BudgetRings({
               to={`/activities?tab=spending&category=${encodeURIComponent(ring.categoryId)}&from=${
                 activityRange.from
               }&to=${activityRange.to}&budget=1`}
-              className="flex min-w-0 flex-col items-center gap-1 text-center"
+              className={cn(
+                "col-span-2 flex min-w-0 flex-col items-center gap-1 px-1 text-center",
+                index === lastRowStart && index >= RINGS_COLLAPSED && lastRowOffset,
+              )}
             >
               <div className="relative" style={{ width: RING_SIZE, height: RING_SIZE }}>
                 <svg width={RING_SIZE} height={RING_SIZE} className="-rotate-90">
@@ -746,6 +764,27 @@ export function BudgetRings({
           );
         })}
       </div>
+      {budgetedRows.length > RINGS_COLLAPSED && (
+        <button
+          type="button"
+          className="mx-auto mt-2 flex h-8 w-11 items-center justify-center"
+          onClick={() => setRingsOpen((open) => !open)}
+          aria-expanded={ringsOpen}
+          aria-label={
+            ringsOpen
+              ? t("spending:suggestions.showFewer")
+              : t("spending:suggestions.showAll", { count: budgetedRows.length })
+          }
+        >
+          <Icons.ChevronDown
+            className={cn(
+              "text-muted-foreground h-4 w-4 transition-transform",
+              ringsOpen && "rotate-180",
+            )}
+            aria-hidden="true"
+          />
+        </button>
+      )}
       {irregular.total > 0 && (
         // Sits as far below the rings' text as the rings sit below the bar.
         <div className="mt-4">

@@ -10,8 +10,8 @@ pub mod traits;
 
 pub use matcher::{compile_regex_pattern, match_rules, RuleMatch, MAX_REGEX_PATTERN_LEN};
 pub use model::{
-    CategorizationRule, CategorySuggestion, NewCategorizationRule, RuleMatchType,
-    UpdateCategorizationRule,
+    CategorizationRule, CategorySuggestion, GuessInputs, LabelledName, NewCategorizationRule,
+    RuleMatchType, UpdateCategorizationRule,
 };
 pub use presets::{ImportPresetResult, RemovePresetResult, RulePreset, RulePresetSummary};
 pub use service::CategorizationRulesService;

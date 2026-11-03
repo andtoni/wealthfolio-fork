@@ -144,6 +144,9 @@ const IntervalSelector: React.FC<IntervalSelectorProps> = ({
           "pointer-events-none relative z-30 flex w-full justify-center overflow-x-auto overflow-y-hidden",
           "touch-pan-x snap-x snap-mandatory overscroll-x-contain scroll-smooth",
           "px-2 md:px-0",
+          // Room for the pill's shadow, which the scroll container would otherwise cut off
+          // in a straight line under the selector.
+          "-my-6 py-6",
           "[&::-webkit-scrollbar]:hidden",
           "[scrollbar-width:none]",
           "[-webkit-overflow-scrolling:touch]",

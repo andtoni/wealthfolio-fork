@@ -6,7 +6,7 @@ import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
 import { useHoldings } from "@/hooks/use-holdings";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
-import { pageWash } from "@/lib/page-wash";
+import { PAGE_WASH_OPACITY, pageWash } from "@/lib/page-wash";
 import {
   changeBetween,
   performancePeriodPnl,
@@ -255,7 +255,7 @@ export function DashboardContent() {
       <div
         className="flex grow flex-col"
         style={{
-          backgroundImage: pageWash(isNegative ? "var(--destructive)" : "var(--success)"),
+          backgroundImage: pageWash(isNegative ? "var(--loss-wash)" : "var(--gain-wash)", 280),
         }}
       >
         <div className="h-70">
@@ -263,6 +263,7 @@ export function DashboardContent() {
             data={chartData}
             isLoading={isValuationHistoryLoading}
             scaleMode="fit-visible"
+            fillFloor={PAGE_WASH_OPACITY}
             minDomainSpanRatio={chartMinDomainSpanRatio}
             netContributionMaxDomainSpanRatio={chartNetContributionMaxDomainSpanRatio}
           />

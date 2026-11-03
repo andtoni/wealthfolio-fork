@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
@@ -12,8 +13,12 @@ import type { SuggestedCategory } from "./suggested-category-button";
 
 export type SuggestionCertainty = "sure" | "likely" | "guess";
 
-/** Sure: several earlier labels, four in five agreeing. Likely: every earlier label agrees. */
+/**
+ * Sure: several earlier labels, four in five agreeing. Likely: every earlier label agrees.
+ * Guess: the labels disagree, or there are none and the category was guessed from the name.
+ */
 export function suggestionCertainty(agreeing: number, total: number): SuggestionCertainty {
+  if (total === 0) return "guess";
   if (total >= 2 && agreeing * 5 >= total * 4) return "sure";
   return agreeing === total ? "likely" : "guess";
 }
@@ -21,6 +26,7 @@ export function suggestionCertainty(agreeing: number, total: number): Suggestion
 export interface CategorySuggestionItem {
   activityId: string;
   name: string | null;
+  date: string;
   amount: number;
   currency: string;
   sign: string;
@@ -30,28 +36,30 @@ export interface CategorySuggestionItem {
 }
 
 const BARS: Record<SuggestionCertainty, number> = { sure: 3, likely: 2, guess: 1 };
+const COLLAPSED = 5;
 
 interface CategorySuggestionsCardProps {
-  /** Suggestions for the transactions on screen. */
+  /** Every suggestion there is, newest first. */
   items: CategorySuggestionItem[];
-  /** Every suggestion there is, including transactions further down the list. */
-  total: number;
-  sureCount: number;
+  /** Guesses for the transactions without a suggestion are still being made. */
+  guessing: boolean;
   onAccept: (activityId: string, taxonomyId: string, categoryId: string) => void;
-  onAcceptSure: () => void;
+  onAcceptAll: () => void;
   onClose: () => void;
 }
 
 /** Categories offered for uncategorized transactions, accepted here without leaving the list. */
 export function CategorySuggestionsCard({
   items,
-  total,
-  sureCount,
+  guessing,
   onAccept,
-  onAcceptSure,
+  onAcceptAll,
   onClose,
 }: CategorySuggestionsCardProps) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const total = items.length;
+  const shown = expanded ? items : items.slice(0, COLLAPSED);
   return (
     <div className="bg-card rounded-3xl p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
@@ -63,26 +71,27 @@ export function CategorySuggestionsCard({
             {t("spending:suggestions.subtitle")}
           </div>
         </div>
-        {sureCount > 0 ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {total > 0 && (
+            <button
+              type="button"
+              className="bg-foreground text-background h-9 rounded-full px-4 text-sm"
+              onClick={onAcceptAll}
+            >
+              {t("spending:suggestions.acceptAll", { count: total })}
+            </button>
+          )}
           <button
             type="button"
-            className="bg-foreground text-background h-9 shrink-0 rounded-full px-4 text-sm"
-            onClick={onAcceptSure}
-          >
-            {t("spending:suggestions.acceptSure", { count: sureCount })}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+            className="flex h-9 w-9 items-center justify-center rounded-full"
             onClick={onClose}
             aria-label={t("common:close")}
           >
             <Icons.Close className="h-[18px] w-[18px]" />
           </button>
-        )}
+        </div>
       </div>
-      {items.map((item) => (
+      {shown.map((item) => (
         <div key={item.activityId} className="flex items-center gap-3 pt-3">
           <MerchantAvatar
             name={item.name}
@@ -157,13 +166,26 @@ export function CategorySuggestionsCard({
         </div>
       ))}
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-3 text-[13px]">
-        <span>
-          {total > items.length
-            ? t("spending:suggestions.more", { count: total - items.length })
-            : total === 0
-              ? t("spending:suggestions.none")
-              : null}
-        </span>
+        {total > COLLAPSED ? (
+          <button
+            type="button"
+            className="text-foreground underline-offset-4 hover:underline"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded
+              ? t("spending:suggestions.showFewer")
+              : t("spending:suggestions.showAll", { count: total })}
+          </button>
+        ) : (
+          <span>
+            {guessing
+              ? t("spending:suggestions.guessing")
+              : total === 0
+                ? t("spending:suggestions.none")
+                : null}
+          </span>
+        )}
         <Link
           to="/assistant"
           state={{ aiPrompt: t("spending:tabContent.aiCategorizePrompt") }}

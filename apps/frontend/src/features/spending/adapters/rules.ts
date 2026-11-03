@@ -61,6 +61,15 @@ export const listCategorySuggestions = async (): Promise<CategorySuggestion[]> =
   }
 };
 
+export const listCategoryGuesses = async (): Promise<CategorySuggestion[]> => {
+  try {
+    return await invoke<CategorySuggestion[]>("list_category_guesses");
+  } catch (e) {
+    logger.error("Error guessing categories.");
+    throw e;
+  }
+};
+
 export const rerunCategorizationRules = async (onlyUncategorized: boolean): Promise<number> => {
   try {
     return await invoke<number>("rerun_categorization_rules", { onlyUncategorized });

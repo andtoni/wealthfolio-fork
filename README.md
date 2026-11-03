@@ -1,3 +1,5 @@
+> **Public mirror.** This is a sanitised copy of my private fork, which I use in production. A scripted export regenerates it from the private source and removes secrets, personal data and infrastructure details. Every update must pass a leak check (a private-string denylist and gitleaks over the full history) before it is published. Development happens in the private repository, so this copy takes no pull requests. Last synced 3 November 2026.
+
 > **This is a fork of [wealthfolio/wealthfolio](https://github.com/wealthfolio/wealthfolio)**, maintained by
 > [Andrea Tonelli](https://github.com/andtoni) and licensed under the same AGPL-3.0 terms. All credit for
 > Wealthfolio itself belongs to its authors.
@@ -5,13 +7,18 @@
 > What this fork adds on top of upstream:
 >
 > - **Bank-fed spending.** A receipt-bound bridge that accepts provider transactions from a separate
->   reconciliation service, with card-authorisation to settlement linking and idempotent replay.
+>   reconciliation service, with card-authorisation to settlement linking and idempotent replay. Balance
+>   receipts are pruned to the newest 100 per account, and a Plaid account that its bank re-issued under a
+>   new account id can be moved to the new connection so it keeps syncing.
 > - **Budgeting extensions.** Configurable budget cycles, irregular-spending handling, budget exclusion
 >   and per-transaction budget periods, on top of upstream's budget groups and targets.
 > - **Categorisation extensions.** A South African merchant preset and suggestions from merchant
->   history, on top of upstream's preset framework and assistant tools.
+>   history, on top of upstream's preset framework and assistant tools. Uncategorised transactions
+>   that history cannot place get a category guessed by the configured assistant model, shown as a
+>   suggestion to accept.
 > - **Household scope and file-backed secrets** for self-hosted, multi-member deployments.
-> - **Interface redesign** of the spending, dashboard and net-worth screens.
+> - **Interface redesign** of the spending, dashboard and net-worth screens, with expandable budget
+>   rings and bank logos for connected accounts.
 > - **Upstream audit tooling** (`scripts/upstream-audit.mjs`, `docs/upstream-integration.md`) that tracks
 >   divergence from upstream and gates selective backports.
 >

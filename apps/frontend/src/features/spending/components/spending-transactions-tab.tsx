@@ -85,7 +85,7 @@ import {
   useSetActivityEvent,
   useUnassignActivityCategory,
 } from "../hooks/use-cash-activities";
-import { useCategorySuggestions } from "../hooks/use-categorization-rules";
+import { useCategoryGuesses, useCategorySuggestions } from "../hooks/use-categorization-rules";
 import { useEventTypes, useSpendingEvents } from "../hooks/use-spending-events";
 import { useSpendingSettings } from "../hooks/use-spending-settings";
 import { invalidateSpendingCaches } from "../lib/invalidation";
@@ -558,7 +558,12 @@ export const SpendingTransactionsTab = forwardRef<
   }, []);
 
   const requestKey = useMemo(() => JSON.stringify(searchRequest), [searchRequest]);
-  const { data: categorySuggestions = [] } = useCategorySuggestions();
+  const { data: learnedSuggestions } = useCategorySuggestions();
+  const { data: categoryGuesses, isLoading: isGuessing } = useCategoryGuesses();
+  const categorySuggestions = useMemo(
+    () => [...(learnedSuggestions ?? []), ...(categoryGuesses ?? [])],
+    [learnedSuggestions, categoryGuesses],
+  );
   const suggestedCategoryByActivity = useMemo(() => {
     const map = new Map<string, SuggestedCategory & { certainty: SuggestionCertainty }>();
     for (const s of categorySuggestions) {
@@ -575,6 +580,32 @@ export const SpendingTransactionsTab = forwardRef<
     }
     return map;
   }, [categorySuggestions, allCategories]);
+  // Every transaction with a category on offer, newest first, loaded in the list or not.
+  const suggestionItems = useMemo(() => {
+    const items: CategorySuggestionItem[] = [];
+    for (const s of categorySuggestions) {
+      const category = suggestedCategoryByActivity.get(s.activityId);
+      const row = toRowVM(s.activity, allCategories);
+      if (!category || row.category || row.splitCount > 0) continue;
+      const display = getTransactionDisplay(
+        s.activity,
+        accountById.get(s.activity.accountId)?.accountType,
+      );
+      if (display.isNeutral) continue;
+      items.push({
+        activityId: s.activityId,
+        name: s.activity.notes ?? null,
+        date: String(s.activity.activityDate),
+        amount: display.safeAmount,
+        currency: s.activity.currency,
+        sign: display.sign,
+        scope: display.isIncome ? "income" : display.isSaving ? "saving" : "expense",
+        category,
+        certainty: category.certainty,
+      });
+    }
+    return items.sort((a, b) => b.date.localeCompare(a.date));
+  }, [categorySuggestions, suggestedCategoryByActivity, allCategories, accountById]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [lastRequestKey, setLastRequestKey] = useState(requestKey);
   if (lastRequestKey !== requestKey) {
@@ -713,30 +744,20 @@ export const SpendingTransactionsTab = forwardRef<
     [selectedRowIds, bulkAssignMutation, t],
   );
 
-  const sureSuggestions = useMemo(
-    () =>
-      Array.from(suggestedCategoryByActivity, ([activityId, category]) => ({
-        activityId,
-        taxonomyId: category.taxonomyId,
-        categoryId: category.id,
-        certainty: category.certainty,
-      })).filter((s) => s.certainty === "sure"),
-    [suggestedCategoryByActivity],
-  );
-  const handleAcceptSureSuggestions = useCallback(async () => {
+  const handleAcceptAllSuggestions = useCallback(async () => {
     try {
       const result = await bulkAssignMutation.mutateAsync(
-        sureSuggestions.map(({ activityId, taxonomyId, categoryId }) => ({
+        suggestionItems.map(({ activityId, category }) => ({
           activityId,
-          taxonomyId,
-          categoryId,
+          taxonomyId: category.taxonomyId,
+          categoryId: category.id,
         })),
       );
       toast.success(t("spending:txTab.categorizedCount", { count: result.length }));
     } catch {
       // Hook already toasts on error.
     }
-  }, [sureSuggestions, bulkAssignMutation, t]);
+  }, [suggestionItems, bulkAssignMutation, t]);
 
   const handleBulkSetEvent = useCallback(
     async (eventId: string | null) => {
@@ -1010,32 +1031,6 @@ export const SpendingTransactionsTab = forwardRef<
 
   useImperativeHandle(ref, () => ({ openAddForm }), [openAddForm]);
 
-  // The first few transactions on screen that have a category on offer.
-  const suggestionItems = useMemo(() => {
-    const items: CategorySuggestionItem[] = [];
-    for (const row of rows) {
-      const category = suggestedCategoryByActivity.get(row.activity.id);
-      if (!category || row.category || row.splitCount > 0) continue;
-      const display = getTransactionDisplay(
-        row.activity,
-        accountById.get(row.activity.accountId)?.accountType,
-      );
-      if (display.isNeutral) continue;
-      items.push({
-        activityId: row.activity.id,
-        name: row.activity.notes ?? null,
-        amount: display.safeAmount,
-        currency: row.activity.currency,
-        sign: display.sign,
-        scope: display.isIncome ? "income" : display.isSaving ? "saving" : "expense",
-        category,
-        certainty: category.certainty,
-      });
-      if (items.length === 5) break;
-    }
-    return items;
-  }, [rows, suggestedCategoryByActivity, accountById]);
-
   const isMobile = useIsMobileViewport();
 
   const loadMoreButton = hasNextPage ? (
@@ -1154,7 +1149,7 @@ export const SpendingTransactionsTab = forwardRef<
         onClearAll={clearAllFilters}
         isMobile={isMobile}
         title={t("dashboard:tabs.transactions")}
-        suggestionCount={suggestedCategoryByActivity.size}
+        suggestionCount={suggestionItems.length}
         suggestionsShown={showSuggestions}
         onToggleSuggestions={() => setShowSuggestions((shown) => !shown)}
         selectMode={selectMode}
@@ -1183,10 +1178,9 @@ export const SpendingTransactionsTab = forwardRef<
       {showSuggestions && (
         <CategorySuggestionsCard
           items={suggestionItems}
-          total={suggestedCategoryByActivity.size}
-          sureCount={sureSuggestions.length}
+          guessing={isGuessing}
           onAccept={handleAssignCategory}
-          onAcceptSure={handleAcceptSureSuggestions}
+          onAcceptAll={handleAcceptAllSuggestions}
           onClose={() => setShowSuggestions(false)}
         />
       )}

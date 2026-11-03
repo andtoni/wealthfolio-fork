@@ -946,15 +946,16 @@
     "chip": "Suggérer",
     "title_one": "{{count}} suggestion",
     "title_other": "{{count}} suggestions",
-    "subtitle": "D'après vos choix précédents",
-    "acceptSure_one": "Accepter {{count}} sûre",
-    "acceptSure_other": "Accepter {{count}} sûres",
+    "subtitle": "D'après vos choix précédents, et des suppositions pour les nouveaux noms",
+    "acceptAll_one": "Accepter {{count}}",
+    "acceptAll_other": "Tout accepter ({{count}})",
     "sure": "Sûre",
     "likely": "Probable",
     "guess": "Supposition",
-    "more_one": "{{count}} de plus plus bas",
-    "more_other": "{{count}} de plus plus bas",
+    "showAll": "Tout afficher ({{count}})",
+    "showFewer": "Afficher moins",
     "none": "Rien à suggérer pour l'instant",
+    "guessing": "Supposition du reste…",
     "askAssistant": "Demander à l'assistant"
   }
 }

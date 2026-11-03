@@ -50,7 +50,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/workstream-standard\\.yml$/"],
-      "matchStrings": ["version:\\s+\"?v(?<currentValue>\\d+\\.\\d+\\.\\d+)\"?"],
+      "matchStrings": ["version:\\s+\"?v?(?<currentValue>\\d+\\.\\d+\\.\\d+)\"?"],
       "depNameTemplate": "zizmorcore/zizmor",
       "datasourceTemplate": "github-releases"
     }

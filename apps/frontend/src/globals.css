@@ -1077,12 +1077,18 @@ summary {
 :root {
   /* Net Worth has its own graph colour, Mercury's indigo, so it reads apart from Investments. */
   --net-worth-accent: #5266eb;
+  /* The fill and page wash of the Investments graph. Lighter than --success and
+     --destructive, so a faint tint of them shows as clearly as Net Worth's does. */
+  --gain-wash: hsl(156 70% 40%);
+  --loss-wash: hsl(332 75% 52%);
   --status-warn: oklch(0.66 0.11 60);
   --bar-stripe: rgba(255, 255, 255, 0.25);
   --chart-cursor: rgba(0, 0, 0, 0.04);
 }
 .dark {
   --net-worth-accent: #8492ff;
+  --gain-wash: hsl(154 75% 68%);
+  --loss-wash: hsl(336 85% 74%);
   --status-warn: oklch(0.78 0.13 70);
   --bar-stripe: rgba(0, 0, 0, 0.25);
   --chart-cursor: rgba(255, 255, 255, 0.06);

@@ -49,3 +49,6 @@ yarn.lock
 *.so
 *.dylib
 *.dll
+
+# Managed workflow; must stay identical to its template
+.github/workflows/claude-review.yml

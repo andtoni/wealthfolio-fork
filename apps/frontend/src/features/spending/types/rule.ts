@@ -1,3 +1,5 @@
+import type { CashActivity } from "./cash-activity";
+
 export type RuleMatchType = "contains" | "starts_with" | "exact" | "regex";
 
 export interface CategorizationRule {
@@ -24,6 +26,8 @@ export interface CategorizationRule {
 /** A category offered for an uncategorized transaction from its merchant's history. */
 export interface CategorySuggestion {
   activityId: string;
+  /** The transaction itself, so it can be shown wherever it sits in the list. */
+  activity: CashActivity;
   taxonomyId: string;
   categoryId: string;
   /** How many of the merchant's hand-given labels chose this category. */

@@ -512,6 +512,111 @@ async fn current_state_fault_rolls_back_snapshot_provenance_and_receipt() {
 }
 
 #[tokio::test]
+async fn current_state_receipts_keep_the_newest_hundred_per_account() {
+    let (_dir, path, store) = store(D1).await;
+    seed(&path, &[D1], &["alice"]);
+    store.grant("alice", "a1").await.unwrap();
+    let generation = store.grant("alice", "a2").await.unwrap();
+    let balance = |account: &str, revision: i64| {
+        let mut operation = current_state_operation_for_account(
+            &format!("{account}-balance-{revision}"),
+            generation,
+            account,
+            &revision.to_string(),
+            "0",
+        );
+        let state = operation.current_state.as_mut().unwrap();
+        state.revision = revision;
+        operation.semantic_hash = Some(current_state_semantic_hash(state));
+        operation
+    };
+
+    store
+        .commit(DisclosureOperation::new(
+            "activity",
+            "alice",
+            generation,
+            DisclosureKind::ActivityUpsert,
+            "x1",
+        ))
+        .await
+        .unwrap();
+    for revision in 1..=2 {
+        store.commit(balance("a2", revision)).await.unwrap();
+    }
+    for revision in 1..=103 {
+        store.commit(balance("a1", revision)).await.unwrap();
+    }
+
+    let connection = Connection::open(&path).unwrap();
+    let keys = |filter: &str| -> Vec<String> {
+        connection
+            .prepare(&format!(
+                "SELECT idempotency_key FROM disclosure_receipts WHERE {filter} ORDER BY rowid"
+            ))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    };
+    let newest_hundred = |first: i64| -> Vec<String> {
+        (first..first + 100)
+            .map(|revision| format!("a1-balance-{revision}"))
+            .collect()
+    };
+    let a1 = "account_id='a1' AND operation='current_state_upsert'";
+    assert_eq!(keys(a1), newest_hundred(4));
+    assert_eq!(
+        keys("account_id='a2'"),
+        ["a2-balance-1", "a2-balance-2"].map(String::from)
+    );
+    assert_eq!(keys("operation='activity_upsert'"), ["activity"]);
+
+    // An exact duplicate of a retained delivery is still answered from its receipt.
+    let retained = store.receipt("alice", "a1-balance-4").await.unwrap();
+    let duplicate = store.commit(balance("a1", 4)).await.unwrap();
+    assert_eq!(duplicate.receipt_binding, retained.unwrap().receipt_binding);
+    assert_eq!(keys(a1), newest_hundred(4));
+
+    // A replay whose receipt was trimmed is accepted again as new work, but the
+    // snapshot's observation order still keeps it from overwriting the balance.
+    store.commit(balance("a1", 1)).await.unwrap();
+    let cash: String = connection
+        .query_row(
+            "SELECT cash_total_account_currency FROM holdings_snapshots WHERE account_id='a1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cash, "103");
+    assert_eq!(keys("operation='activity_upsert'"), ["activity"]);
+
+    // A backlog larger than one delivery may remove drains oldest first, by the
+    // cap per delivery, and settles at the newest hundred.
+    connection
+        .execute(
+            "WITH RECURSIVE backlog(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM backlog WHERE n<4050) INSERT INTO disclosure_receipts(deployment_id,person_subject_id,idempotency_key,account_id,access_generation,operation,resource_id,outcome) SELECT ?,'alice','a2-backlog-'||n,'a2',?,'current_state_upsert','backlog','accepted' FROM backlog",
+            params![D1, generation],
+        )
+        .unwrap();
+    let a2 = "account_id='a2' AND operation='current_state_upsert'";
+    assert_eq!(keys(a2).len(), 4052);
+    store.commit(balance("a2", 3)).await.unwrap();
+    assert_eq!(keys(a2).len(), 2053);
+    assert_eq!(keys(a2)[0], "a2-backlog-1999");
+    store.commit(balance("a2", 4)).await.unwrap();
+    assert_eq!(keys(a2).len(), 100);
+    store.commit(balance("a2", 5)).await.unwrap();
+    let remaining = keys(a2);
+    assert_eq!(remaining.len(), 100);
+    assert_eq!(remaining[0], "a2-backlog-3954");
+    assert_eq!(remaining[99], "a2-balance-5");
+    assert_eq!(keys(a1).len(), 100);
+    assert_eq!(keys("operation='activity_upsert'"), ["activity"]);
+}
+
+#[tokio::test]
 async fn resource_owned_by_wrong_account_is_rejected() {
     let (_dir, path, store) = store(D1).await;
     seed(&path, &[D1], &["alice"]);

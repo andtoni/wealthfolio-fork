@@ -12,6 +12,8 @@ import {
   completePlaidConnection,
   completePlaidUpdate,
   listProviderConnections,
+  listReissuedPlaidAccounts,
+  moveReissuedPlaidAccount,
   startPlaidUpdate,
   startProviderConnection,
 } from "./provider-connections";
@@ -103,6 +105,17 @@ describe("provider-connections shared adapter", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("complete_plaid_update", {
       continuationToken: "continuation-short-lived",
     });
+  });
+
+  it("lists and moves re-issued Plaid accounts by their exact entry", async () => {
+    const entry = { accountId: "acct-1", connectionId: "item-2", providerAccountId: "plaid-9" };
+    mocks.invoke.mockResolvedValueOnce([entry]);
+    await expect(listReissuedPlaidAccounts()).resolves.toEqual([entry]);
+    expect(mocks.invoke).toHaveBeenCalledWith("list_reissued_plaid_accounts");
+
+    mocks.invoke.mockResolvedValueOnce({ accountId: "acct-1" });
+    await expect(moveReissuedPlaidAccount(entry)).resolves.toEqual({ accountId: "acct-1" });
+    expect(mocks.invoke).toHaveBeenCalledWith("move_reissued_plaid_account", entry);
   });
 
   it("propagates backend failures", async () => {

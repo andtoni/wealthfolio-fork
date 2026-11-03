@@ -374,6 +374,22 @@ async fn list_category_suggestions(
     ))
 }
 
+async fn list_category_guesses(
+    State(state): State<Arc<AppState>>,
+) -> ApiResult<Json<Vec<CategorySuggestion>>> {
+    let s = state.spending_settings_service.get().await?;
+    if !s.enabled {
+        return Ok(Json(Vec::new()));
+    }
+    Ok(Json(
+        state
+            .category_guesser
+            .guesses(&s.account_ids)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?,
+    ))
+}
+
 async fn list_rule_presets(
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<Json<Vec<wealthfolio_spending::categorization_rules::RulePresetSummary>>> {
@@ -800,6 +816,10 @@ pub fn router() -> Router<Arc<AppState>> {
         .route(
             "/spending/category-suggestions",
             get(list_category_suggestions),
+        )
+        .route(
+            "/spending/category-suggestions/guesses",
+            get(list_category_guesses),
         )
         .route("/spending/rule-presets", get(list_rule_presets))
         .route(

@@ -60,6 +60,7 @@
 //! }
 //! ```
 
+pub mod category_guesser;
 pub mod chat;
 pub mod env;
 pub mod error;
@@ -67,6 +68,7 @@ pub mod error;
 pub mod eval;
 #[cfg(feature = "test-utils")]
 pub mod live_evals;
+mod one_shot;
 pub mod prompt_template;
 pub mod prompt_template_service;
 pub mod provider_model;
@@ -83,6 +85,7 @@ pub mod types;
 pub const SYSTEM_PROMPT: &str = include_str!("system_prompt.txt");
 
 // Re-export main types for convenience
+pub use category_guesser::CategoryGuesser;
 pub use chat::{ChatConfig, ChatService};
 pub use env::{AgentEnvironment, AiEnvironment};
 pub use error::AiError;

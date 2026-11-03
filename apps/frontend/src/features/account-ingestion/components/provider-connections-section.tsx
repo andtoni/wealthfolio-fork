@@ -5,9 +5,12 @@ import {
   getAccounts,
   listDiscoveredProviderAccounts,
   listProviderConnections,
+  listReissuedPlaidAccounts,
+  moveReissuedPlaidAccount,
   startPlaidUpdate,
   startProviderConnection,
   type ProviderConnectionStatus,
+  type ReissuedPlaidAccount,
 } from "@/adapters";
 import { SECTION_HEADING } from "@/components/dashboard-card";
 import type { Account } from "@/lib/types";
@@ -240,6 +243,22 @@ function ProviderCard({
     onError: (error: Error) => setErrorMsg(error.message || "Account could not be added."),
   });
 
+  const { data: reissued = [] } = useQuery({
+    queryKey: ["reissued-plaid-accounts"],
+    queryFn: listReissuedPlaidAccounts,
+    staleTime: 15_000,
+    enabled: status.provider === "plaid" && canDiscover,
+  });
+  const moveMutation = useMutation({
+    mutationFn: (account: ReissuedPlaidAccount) => moveReissuedPlaidAccount(account),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["reissued-plaid-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["provider-connections"] });
+      void queryClient.invalidateQueries({ queryKey: ["accounts"] });
+    },
+    onError: (error: Error) => setErrorMsg(error.message || "Connection could not be moved."),
+  });
+
   const connectionIsHealthy = !["auth_required", "unavailable", "not_configured"].includes(
     status.status,
   );
@@ -361,6 +380,34 @@ function ProviderCard({
                   className="bg-foreground text-background inline-flex h-8 items-center rounded-full px-3.5 text-sm disabled:opacity-40"
                 >
                   {admitMutation.isPending ? "Adding..." : "Add"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {status.provider === "plaid" && reissued.length > 0 && (
+          <div className="space-y-1 pl-[52px]">
+            {reissued.map((entry) => (
+              <div
+                key={`${entry.connectionId}:${entry.providerAccountId}`}
+                className="border-warning/30 bg-warning/10 flex items-center gap-2 rounded-md border px-3 py-2"
+              >
+                <p className="min-w-0 flex-1 text-[13px] leading-snug">
+                  {connectedAccounts.find((account) => account.id === entry.accountId)?.name ??
+                    "An account"}
+                  : the bank re-issued this account. Move its connection so it keeps syncing from
+                  the bank login that now holds it.
+                </p>
+                <button
+                  type="button"
+                  disabled={moveMutation.isPending}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    moveMutation.mutate(entry);
+                  }}
+                  className="bg-foreground text-background inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-sm disabled:opacity-40"
+                >
+                  {moveMutation.isPending ? "Moving..." : "Move connection"}
                 </button>
               </div>
             ))}

@@ -1,7 +1,7 @@
 # Wealthfolio - Production Docker Compose
 #
-# Production usage: the restricted deployment adapter selects an exact zot digest;
-# OpenBao continues to render runtime secrets outside the image.
+# Production runs from the deployment-owned Compose source; runtime secrets are
+# rendered by a secret manager outside the image.
 # Reverse proxy overlay: docker compose --env-file .env.docker -f compose.yml -f compose.proxy.yml up -d
 # Live development is standalone: docker compose -f compose.dev.yml up --watch
 #
@@ -13,8 +13,7 @@ services:
       registry.example.com/andtoni/wealthfolio@${WEALTHFOLIO_IMAGE_DIGEST:?set the exact
       sha256 Wealthfolio image digest}
     container_name: wealthfolio
-    # systemd owns restart ordering; a whole-stack restart must first
-    # obtain a fresh one-use OpenBao SecretID and render the tmpfs inputs.
+    # The deployment owner controls restart ordering.
     restart: "no"
     ports:
       - "${WF_PORT:-8088}:8088"
@@ -29,8 +28,7 @@ services:
     environment:
       WF_LISTEN_ADDR: "0.0.0.0:8088"
       WF_DB_PATH: "/data/wealthfolio.db"
-      # Production is file-only: systemd renders OpenBao values to host tmpfs,
-      # the preflight validates them, and Compose mounts only these files.
+      # Production is file-only: Compose mounts only these externally rendered files.
       WF_SECRET_KEY_FILE: "/run/secrets/wf_secret_key"
 
       # ── Authentication ────────────────────────────────────────────────
@@ -81,7 +79,7 @@ services:
       WF_REQUEST_TIMEOUT_MS: "${WF_REQUEST_TIMEOUT_MS:-30000}"
 
       # Internal, subject-bound provider Connect proxy. The dedicated token is
-      # mounted from an OpenBao Agent-rendered tmpfs file and is never sent to browsers.
+      # mounted from an externally rendered file and is never sent to browsers.
       FINANCE_SYNC_CONTROL_URL:
         "${FINANCE_SYNC_CONTROL_URL:?Set the internal Finance Sync control URL}"
       FINANCE_SYNC_CONTROL_TOKEN_FILE: "/run/secrets/finance_sync_control_token"
@@ -107,22 +105,19 @@ services:
 
 secrets:
   wf_secret_key:
-    file: ${WF_SECRET_KEY_FILE_SOURCE:?provide the OpenBao-rendered tmpfs master-key file}
+    file: ${WF_SECRET_KEY_FILE_SOURCE:?provide the externally rendered master-key file}
   wf_auth_password_hash:
-    file:
-      ${WF_AUTH_PASSWORD_HASH_FILE_SOURCE:?provide the OpenBao-rendered tmpfs Argon2id hash file}
+    file: ${WF_AUTH_PASSWORD_HASH_FILE_SOURCE:?provide the externally rendered Argon2id hash file}
   wf_oidc_client_secret:
     file:
-      ${WF_OIDC_CLIENT_SECRET_FILE_SOURCE:?provide the OpenBao-rendered tmpfs OIDC client-secret
-      file}
+      ${WF_OIDC_CLIENT_SECRET_FILE_SOURCE:?provide the externally rendered OIDC client-secret file}
   finance_sync_control_token:
     file:
-      ${FINANCE_SYNC_CONTROL_TOKEN_FILE_SOURCE:?provide an OpenBao-rendered tmpfs control token
-      file}
+      ${FINANCE_SYNC_CONTROL_TOKEN_FILE_SOURCE:?provide an externally rendered control token file}
   historical_importer_token:
     file:
-      ${WF_HISTORICAL_IMPORTER_TOKEN_FILE_SOURCE:?provide an OpenBao-rendered tmpfs historical
-      importer token file}
+      ${WF_HISTORICAL_IMPORTER_TOKEN_FILE_SOURCE:?provide an externally rendered historical importer
+      token file}
 
 volumes:
   wealthfolio-data:

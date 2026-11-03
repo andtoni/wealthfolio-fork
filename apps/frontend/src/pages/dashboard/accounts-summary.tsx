@@ -3,6 +3,7 @@
 import { calculatePerformanceSummaries, performanceSummaryScopeKey } from "@/adapters";
 import { LIST_ROW, SECTION_HEADING } from "@/components/dashboard-card";
 import { MerchantAvatar } from "@/features/spending/components/merchant-avatar";
+import { useAccountBankName } from "@/hooks/use-account-bank-name";
 import { SplitAmount } from "@/features/spending/components/split-amount";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
@@ -40,6 +41,8 @@ interface AccountSummaryDisplayData {
   accountId?: string;
   accountType?: string;
   accountGroup?: string | null;
+  /** The bank the account is held at; its logo is the account's picture. */
+  bank?: string;
   trackingMode?: TrackingMode;
   isGroup?: boolean;
   accountCount?: number;
@@ -268,7 +271,14 @@ const AccountSummaryComponent = React.memo(
 
     const content = (
       <>
-        {!isNested && <MerchantAvatar name={name} currency={currency} logo={!isGroup} />}
+        {!isNested && (
+          <MerchantAvatar
+            name={name}
+            currency={currency}
+            logo={!isGroup && item.bank !== undefined}
+            logoName={item.bank}
+          />
+        )}
         <div className="min-w-0 flex-1">
           <h3 className="flex items-center gap-1.5 text-[17px] leading-snug">
             <span className="truncate">{name}</span>
@@ -358,6 +368,7 @@ export const AccountsSummary = React.memo(
   }) => {
     const { t } = useTranslation();
     const { accountsGrouped, setAccountsGrouped, settings } = useSettingsContext();
+    const bankName = useAccountBankName();
     const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
     const {
@@ -484,6 +495,7 @@ export const AccountsSummary = React.memo(
             accountId: acc.id,
             accountType: acc.accountType,
             accountGroup: acc.group ?? null,
+            bank: bankName(acc),
             trackingMode: acc.trackingMode,
             isGroup: false,
           };
@@ -509,12 +521,14 @@ export const AccountsSummary = React.memo(
           accountId: acc.id,
           accountType: acc.accountType,
           accountGroup: acc.group ?? null,
+          bank: bankName(acc),
           trackingMode: acc.trackingMode,
           isGroup: false,
         };
       });
     }, [
       accounts,
+      bankName,
       currentAccountValuations,
       liabilityValuationError,
       performanceSummaries,

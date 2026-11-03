@@ -1197,6 +1197,11 @@ export default function SpendingTabContent() {
     </div>
   );
 
+  const budgetAllocations =
+    budgetCardBudget?.computed.groupRows
+      .flatMap((row) => row.categories)
+      .filter((row) => !row.excludedFromBudget) ?? [];
+
   return (
     <div className="flex min-h-screen flex-col">
       {dataErrored && (
@@ -1300,11 +1305,7 @@ export default function SpendingTabContent() {
             <h2 className={`${SECTION_HEADING} pb-3`}>{t("spending:tabContent.sectionBudget")}</h2>
             <BudgetRings
               monthKey={budgetMonthKey}
-              allocations={
-                budgetCardBudget?.computed.groupRows
-                  .flatMap((row) => row.categories)
-                  .filter((row) => !row.excludedFromBudget) ?? []
-              }
+              allocations={budgetAllocations}
               unbudgeted={[
                 ...(budgetCardBudget?.computed.groupRows.flatMap((row) => row.categories) ?? []),
                 ...(budgetCardBudget?.computed.ungroupedRows ?? []),
@@ -1320,11 +1321,7 @@ export default function SpendingTabContent() {
             />
           </div>
           <div className="mt-8">
-            <RecentTransactions
-              activities={activities}
-              accountTypeById={accountTypeById}
-              categoriesMeta={categoriesMeta}
-            />
+            <RecentTransactions activities={activities} accountTypeById={accountTypeById} />
           </div>
         </div>
 

@@ -3,19 +3,12 @@
 //! Auto-generates short descriptive titles from user messages using a fast model.
 //! Falls back to truncating the first user message if generation fails.
 
-use async_trait::async_trait;
-use log::{debug, warn};
-use reqwest::Client as HttpClient;
-use rig::{
-    client::{CompletionClient, Nothing},
-    completion::Prompt,
-    providers::{anthropic, gemini, groq, ollama, openai, openrouter},
-};
-
 use crate::env::AiEnvironment;
 use crate::error::AiError;
-use crate::provider_urls::ensure_openai_v1_base_url;
+use crate::one_shot::prompt_once;
 use crate::providers::ProviderService;
+use async_trait::async_trait;
+use log::{debug, warn};
 use std::sync::Arc;
 
 // ============================================================================
@@ -87,10 +80,6 @@ impl<E: AiEnvironment> TitleGenerator<E> {
         provider_id: &str,
         model_id: &str,
     ) -> Result<String, AiError> {
-        let provider_service = ProviderService::new(self.env.clone());
-        let api_key = provider_service.get_api_key(provider_id)?;
-        let provider_url = provider_service.get_provider_url(provider_id);
-
         debug!(
             "Generating title with provider {} model {}",
             provider_id, model_id
@@ -108,108 +97,14 @@ Title:",
             truncate_to_title(user_message, 200)
         );
 
-        let response = match provider_id {
-            "anthropic" => {
-                let key = api_key.ok_or_else(|| AiError::MissingApiKey(provider_id.to_string()))?;
-                let mut builder = anthropic::Client::<HttpClient>::builder().api_key(&key);
-                if let Some(url) = provider_url {
-                    builder = builder.base_url(&url);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?;
-                client
-                    .agent(model_id)
-                    .max_tokens(self.config.max_tokens as u64)
-                    .build()
-                    .prompt(&prompt)
-                    .await
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            }
-            "gemini" | "google" => {
-                let key = api_key.ok_or_else(|| AiError::MissingApiKey(provider_id.to_string()))?;
-                let mut builder = gemini::Client::<HttpClient>::builder().api_key(&key);
-                if let Some(url) = provider_url {
-                    builder = builder.base_url(&url);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?;
-                client
-                    .agent(model_id)
-                    .build()
-                    .prompt(&prompt)
-                    .await
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            }
-            "groq" => {
-                let key = api_key.ok_or_else(|| AiError::MissingApiKey(provider_id.to_string()))?;
-                let mut builder = groq::Client::<HttpClient>::builder().api_key(&key);
-                if let Some(url) = provider_url {
-                    let normalized = ensure_openai_v1_base_url(&url);
-                    builder = builder.base_url(&normalized);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?;
-                client
-                    .agent(model_id)
-                    .build()
-                    .prompt(&prompt)
-                    .await
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            }
-            "ollama" => {
-                let mut builder = ollama::Client::<HttpClient>::builder().api_key(Nothing);
-                if let Some(url) = provider_url {
-                    builder = builder.base_url(&url);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?;
-                client
-                    .agent(model_id)
-                    .build()
-                    .prompt(&prompt)
-                    .await
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            }
-            "openrouter" => {
-                let key = api_key.ok_or_else(|| AiError::MissingApiKey(provider_id.to_string()))?;
-                let mut builder = openrouter::Client::<HttpClient>::builder().api_key(&key);
-                if let Some(url) = provider_url {
-                    let normalized = ensure_openai_v1_base_url(&url);
-                    builder = builder.base_url(&normalized);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?;
-                client
-                    .agent(model_id)
-                    .build()
-                    .prompt(&prompt)
-                    .await
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            }
-            _ => {
-                // Default to OpenAI-compatible
-                let key = api_key.ok_or_else(|| AiError::MissingApiKey(provider_id.to_string()))?;
-                let mut builder = openai::CompletionsClient::<HttpClient>::builder().api_key(&key);
-                if let Some(url) = provider_url {
-                    let normalized = ensure_openai_v1_base_url(&url);
-                    builder = builder.base_url(&normalized);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| AiError::Provider(e.to_string()))?;
-                client
-                    .agent(model_id)
-                    .build()
-                    .prompt(&prompt)
-                    .await
-                    .map_err(|e| AiError::Provider(e.to_string()))?
-            }
-        };
+        let response = prompt_once(
+            &self.env,
+            provider_id,
+            model_id,
+            &prompt,
+            self.config.max_tokens as u64,
+        )
+        .await?;
 
         // Clean up the response (providers sometimes wrap titles in markdown/quotes).
         let title = clean_generated_title(&response);

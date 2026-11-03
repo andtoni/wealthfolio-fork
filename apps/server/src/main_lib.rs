@@ -9,7 +9,9 @@ use crate::{
 use tracing::{error, warn};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{fmt, EnvFilter};
-use wealthfolio_ai::{AiProviderService, AiProviderServiceTrait, ChatConfig, ChatService};
+use wealthfolio_ai::{
+    AiProviderService, AiProviderServiceTrait, CategoryGuesser, ChatConfig, ChatService,
+};
 use wealthfolio_connect::{
     BrokerSyncService, BrokerSyncServiceTrait, CoreImportRunRepositoryAdapter,
     ImportRunRepositoryTrait, TokenLifecycleState,
@@ -107,6 +109,7 @@ pub struct AppState {
     pub connect_sync_service: Arc<dyn BrokerSyncServiceTrait + Send + Sync>,
     pub ai_provider_service: Arc<dyn AiProviderServiceTrait + Send + Sync>,
     pub ai_chat_service: Arc<ChatService<ServerAiEnvironment>>,
+    pub category_guesser: Arc<CategoryGuesser<ServerAiEnvironment>>,
     pub data_root: String,
     pub db_path: String,
     pub deployment_id: String,
@@ -826,6 +829,10 @@ pub async fn build_state(config: &Config) -> anyhow::Result<Arc<AppState>> {
     ));
     let agent_environment: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
         ai_environment.clone();
+    let category_guesser = Arc::new(CategoryGuesser::new(
+        ai_environment.clone(),
+        categorization_rules_service.clone(),
+    ));
     let ai_chat_service = Arc::new(ChatService::new(ai_environment, ChatConfig::default()));
 
     // Agent access: PAT auth + MCP audit trail (server-mode MCP)
@@ -974,6 +981,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<Arc<AppState>> {
         connect_sync_service,
         ai_provider_service,
         ai_chat_service,
+        category_guesser,
         data_root,
         db_path,
         deployment_id: config.deployment_id.clone(),

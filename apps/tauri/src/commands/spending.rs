@@ -380,6 +380,25 @@ pub async fn list_category_suggestions(
 }
 
 #[tauri::command]
+pub async fn list_category_guesses(
+    state: State<'_, Arc<ServiceContext>>,
+) -> Result<Vec<CategorySuggestion>, String> {
+    let s = state
+        .spending_settings_service()
+        .get()
+        .await
+        .map_err(|e| format!("Failed to load spending settings: {}", e))?;
+    if !s.enabled {
+        return Ok(Vec::new());
+    }
+    state
+        .category_guesser()
+        .guesses(&s.account_ids)
+        .await
+        .map_err(|e| format!("Failed to guess categories: {}", e))
+}
+
+#[tauri::command]
 pub async fn list_rule_presets(
     state: State<'_, Arc<ServiceContext>>,
 ) -> Result<Vec<RulePresetSummary>, String> {
