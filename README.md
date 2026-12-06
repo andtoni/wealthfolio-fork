@@ -68,6 +68,8 @@ Screens from this fork on desktop and phone, running on synthetic seed data.
   <img src="docs/screenshots/networth-phone.png" alt="Net worth, phone" width="22%">
 </p>
 
+<details>
+<summary>Upstream Wealthfolio README</summary>
 
 <div align="center">
   <a href="https://github.com/wealthfolio/wealthfolio">
@@ -979,3 +981,5 @@ licensed under AGPL-3.0; trademarks are not granted under that license.
 ## [![Star History Chart](https://api.star-history.com/svg?repos=wealthfolio/wealthfolio&type=Timeline)](https://star-history.com/#wealthfolio/wealthfolio&Date)
 
 Enjoy managing your wealth with **Wealthfolio**! 🚀
+
+</details>
